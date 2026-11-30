@@ -60,6 +60,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *env
+      CRED_SG_CFTV: ${CRED_SG_CFTV:-}
       CRED_SG2: ${CRED_SG2:-}
     command: ["/bin/sh", "-c", "while true; do python manage.py poll_network; sleep 120; done"]
     depends_on:

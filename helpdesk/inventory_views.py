@@ -1,4 +1,6 @@
 """Asset life-cycle operations, authenticated documents and audit dashboard."""
+import json
+import os
 from io import BytesIO
 from datetime import timedelta
 from decimal import Decimal
@@ -17,6 +19,7 @@ import qrcode
 from .models import Asset, AssetMovement, InventoryCheck, AssetDisposal, Maintenance
 from .forms import AssetMovementForm, InventoryCheckForm, AssetDisposalForm
 from .services import company_ids, audit
+from .term_pdf import TermData, build_term_pdf
 
 staff = user_passes_test(lambda u: u.is_active and u.is_staff)
 master = user_passes_test(lambda u: u.is_active and u.is_superuser)
@@ -163,55 +166,56 @@ def _line(canvas, label, value, y):
 @staff
 @never_cache
 def responsibility_term(request, pk):
-    """Termo uses the exact five-column table structure from termo.xlsx (Planilha1)."""
-    asset = scoped(request, pk)
-    buffer = BytesIO()
-    pdf = Canvas(buffer, pagesize=A4)
-    pdf.setTitle('GesTi - Termo de responsabilidade patrimonial')
-    left, right = 42, 553
-    pdf.setFont('Helvetica-Bold', 14)
-    pdf.drawCentredString(297, 794, 'TERMO DE RESPONSABILIDADE PATRIMONIAL')
-    pdf.setFont('Helvetica', 10)
-    pdf.drawString(left, 762, 'Empresa: ' + asset.company.name[:75])
-    pdf.drawString(left, 744, 'Responsavel: ' + (asset.contact.name[:75] if asset.contact else '________________________________'))
-    pdf.drawString(left, 726, 'Local: ' + (asset.location[:75] if asset.location else '________________________________'))
-    pdf.drawString(left, 708, 'Emissao: ' + timezone.localdate().strftime('%d/%m/%Y'))
+    """Termo de Responsabilidade de Equipamento (TRE) com a identidade visual da empresa.
 
-    # Copy column names AND their order from the supplied spreadsheet; one
-    # patrimony per term (the original sheet itself is an asset listing).
-    headers = ['Código do ativo', 'NF', 'Produto', 'Data', 'CÓD PRPOD']
-    x = [left, 135, 208, 410, 472, right]
-    y_top, y_bottom = 680, 610
-    pdf.setStrokeColorRGB(.5, .5, .5)
-    pdf.rect(left, y_bottom, right-left, y_top-y_bottom)
-    pdf.line(left, 648, right, 648)
-    for position in x[1:-1]:
-        pdf.line(position, y_bottom, position, y_top)
-    values = [
-        asset.tag,
-        asset.invoice_number,
-        asset.name,
-        asset.acquisition_date.strftime('%d/%m/%Y') if asset.acquisition_date else '',
-        asset.product_code,
-    ]
-    for i, (header, value) in enumerate(zip(headers, values)):
-        pdf.setFont('Helvetica-Bold', 8 if i != 0 else 7)
-        pdf.drawString(x[i] + 4, 657, header)
-        pdf.setFont('Helvetica', 8)
-        for line_no, line in enumerate(simpleSplit(str(value or ''), 'Helvetica', 8, x[i+1]-x[i]-8)[:2]):
-            pdf.drawString(x[i] + 4, 634 - line_no * 10, line)
-    pdf.setFont('Helvetica', 10)
-    pdf.drawString(left, 566, 'Recebi o equipamento relacionado acima e comprometo-me a zelar por')
-    pdf.drawString(left, 549, 'sua guarda, utilizacao adequada e devolucao conforme as normas internas.')
-    pdf.drawString(left, 516, 'Observacoes: ______________________________________________________________')
-    pdf.drawString(left, 499, '__________________________________________________________________________')
-    pdf.line(left, 409, 260, 409)
-    pdf.line(334, 409, right, 409)
-    pdf.drawString(left, 392, 'Assinatura do responsavel')
-    pdf.drawString(334, 392, 'Responsavel pela entrega / TI')
-    pdf.drawString(left, 365, 'Data da entrega: ____/____/________')
-    pdf.save()
-    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    Lista o ativo solicitado e os demais ativos em uso pelo mesmo colaborador na
+    mesma empresa. Razão social e CNPJ vêm de TERM_LEGAL_ENTITIES (JSON por código
+    de empresa); sem configuração, o CNPJ fica em branco para preenchimento.
+    """
+    asset = scoped(request, pk)
+    today = timezone.localdate()
+    assets = [asset]
+    if asset.contact_id:
+        assets += list(Asset.objects.filter(company=asset.company, contact=asset.contact)
+                       .exclude(pk=asset.pk).exclude(state='retired').order_by('tag')[:13])
+    legal = term_legal_entity(asset.company.code)
+    data = TermData(
+        company_code=asset.company.code,
+        company_name=asset.company.name,
+        legal_name=legal.get('razao_social', ''),
+        cnpj=legal.get('cnpj', ''),
+        issued_on=today.strftime('%d/%m/%Y'),
+        protocol=f'{asset.tag}/{today.year}',
+        holder=asset.contact.name if asset.contact else '',
+        department=asset.location,
+        items=[term_item(a) for a in assets],
+    )
+    response = HttpResponse(build_term_pdf(data), content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="termo-patrimonio-{asset.pk}.pdf"'
     response['Cache-Control'] = 'private, no-store'
     return response
+
+
+def term_legal_entity(code):
+    try:
+        entities = json.loads(os.getenv('TERM_LEGAL_ENTITIES', '') or '{}')
+    except ValueError:
+        return {}
+    value = entities.get(code) if isinstance(entities, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def term_item(asset):
+    specs = {str(k).strip().lower(): v for k, v in (asset.tech_specs or {}).items()} if isinstance(asset.tech_specs, dict) else {}
+    pick = lambda *keys: next((str(specs[k]) for k in keys if specs.get(k) not in (None, '')), '')
+    serial = asset.serial or pick('serial', 'numero de serie', 'número de série', 'sn')
+    imei = pick('imei')
+    if imei:
+        serial = f'{serial} IMEI: {imei}'.strip()
+    return {
+        'item': asset.name,
+        'brand': pick('marca', 'brand', 'fabricante', 'manufacturer'),
+        'model': pick('modelo', 'model'),
+        'tag': asset.tag,
+        'serial': serial,
+    }

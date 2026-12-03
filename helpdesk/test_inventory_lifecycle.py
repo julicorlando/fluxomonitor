@@ -28,6 +28,23 @@ class InventoryLifecycleTests(TestCase):
         self.assertEqual(png.status_code,200)
         self.assertTrue(png.content.startswith(b'\\x89PNG'.replace(b'\\x89',bytes([137]))))
 
+    def test_term_lists_holder_assets_with_specs(self):
+        from helpdesk.inventory_views import term_item
+        Asset.objects.create(company=self.company,tag='000302',name='Celular',contact=self.contact,serial='UT9',
+            tech_specs={'Marca':'MOTOROLA','Modelo':'Moto G05','IMEI':'358869475334278'})
+        item=term_item(Asset.objects.get(tag='000302'))
+        self.assertEqual((item['brand'],item['model']),('MOTOROLA','Moto G05'))
+        self.assertEqual(item['serial'],'UT9 IMEI: 358869475334278')
+        with self.settings():
+            import os
+            os.environ['TERM_LEGAL_ENTITIES']='{"SC":{"razao_social":"Empresa Teste S/A","cnpj":"00.000.000/0001-00"}}'
+            try:
+                response=self.client.get(f'/support/assets/{self.asset.pk}/term/')
+            finally:
+                os.environ.pop('TERM_LEGAL_ENTITIES',None)
+        self.assertEqual(response.status_code,200)
+        self.assertTrue(response.content.startswith(b'%PDF-'))
+
     def test_transfer_maintains_history_and_requires_master_cross_company(self):
         response=self.client.post(f'/support/assets/{self.asset.pk}/transfer/',{
             'action':'transfer','company':self.other.pk,'location':'Almoxarifado','reason':'Mudança autorizada'})

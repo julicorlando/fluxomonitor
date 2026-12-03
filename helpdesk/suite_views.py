@@ -16,6 +16,7 @@ from .models import (Company, Ticket, Asset, Maintenance, KnowledgeArticle, Know
 from .forms import AssetForm, MaintenanceForm, KnowledgeForm, ProblemForm, CompanySlaForm, SlaAgentForm
 from .services import company_ids, audit
 from .asset_uploads import prepare_attachment
+from .asset_report import build_asset_report, prefetch_for_report
 from django.core.exceptions import ValidationError
 
 staff = user_passes_test(lambda u:u.is_active and u.is_staff)
@@ -36,15 +37,41 @@ def assets_query(user):
 @staff
 @never_cache
 def assets(request):
+    items = filtered_assets(request)
+    return render(request,'helpdesk/assets.html',{'items':Paginator(items,30).get_page(request.GET.get('page')),
+        'companies':companies(request.user),'asset_count':items.count(),
+        'maintenance_due':items.filter(next_maintenance__lt=timezone.localdate()).exclude(state='retired').count()})
+
+
+def filtered_assets(request):
     items = assets_query(request.user)
     if request.GET.get('company'):
         items = items.filter(company__code=request.GET['company'])
     if request.GET.get('q'):
         q = request.GET['q'][:150]
         items = items.filter(Q(tag__icontains=q)|Q(invoice_number__icontains=q)|Q(name__icontains=q)|Q(serial__icontains=q)|Q(location__icontains=q))
-    return render(request,'helpdesk/assets.html',{'items':Paginator(items,30).get_page(request.GET.get('page')),
-        'companies':companies(request.user),'asset_count':items.count(),
-        'maintenance_due':items.filter(next_maintenance__lt=timezone.localdate()).exclude(state='retired').count()})
+    return items
+
+
+@login_required
+@staff
+@never_cache
+def assets_report(request):
+    """Relatório geral em Excel com todos os detalhes dos ativos do filtro atual."""
+    items = prefetch_for_report(filtered_assets(request))
+    parts = []
+    if request.GET.get('company'):
+        parts.append('Empresa ' + request.GET['company'][:10])
+    if request.GET.get('q'):
+        parts.append('Busca "' + request.GET['q'][:60] + '"')
+    now = timezone.localtime()
+    content = build_asset_report(items, today=now.date(), generated_at=now.replace(tzinfo=None),
+        generated_by=request.user.get_full_name() or request.user.get_username(),
+        filter_label=' · '.join(parts) or 'Todos os ativos')
+    response = HttpResponse(content, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="relatorio-inventario-ti-{now:%Y%m%d-%H%M}.xlsx"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @login_required

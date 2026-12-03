@@ -45,6 +45,24 @@ class InventoryLifecycleTests(TestCase):
         self.assertEqual(response.status_code,200)
         self.assertTrue(response.content.startswith(b'%PDF-'))
 
+    def test_general_report_xlsx_has_all_sheets(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        response=self.client.get('/support/assets/report.xlsx?company=SC')
+        self.assertEqual(response.status_code,200)
+        self.assertIn('relatorio-inventario-ti-',response['Content-Disposition'])
+        wb=load_workbook(BytesIO(response.content))
+        self.assertEqual(wb.sheetnames,['Resumo','Ativos','Manutenções','Movimentações','Inventários','Chamados','Baixas','Anexos'])
+        tags=[row[2] for row in wb['Ativos'].iter_rows(min_row=2,values_only=True)]
+        self.assertIn('000301',tags)
+
+    def test_general_report_pdf_for_printing(self):
+        for query in ('?company=SC','?fichas=0'):
+            response=self.client.get('/support/assets/report.pdf'+query)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response['Content-Type'],'application/pdf')
+            self.assertTrue(response.content.startswith(b'%PDF-'))
+
     def test_transfer_maintains_history_and_requires_master_cross_company(self):
         response=self.client.post(f'/support/assets/{self.asset.pk}/transfer/',{
             'action':'transfer','company':self.other.pk,'location':'Almoxarifado','reason':'Mudança autorizada'})

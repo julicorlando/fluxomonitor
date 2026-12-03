@@ -5,6 +5,8 @@ urlpatterns = [
     path('', views.home),
     path('assets/',suite.assets),
     path('assets/dashboard/',inventory.overview),
+    path('assets/report.xlsx',suite.assets_report),
+    path('assets/report.pdf',suite.assets_report_pdf),
     path('assets/<int:pk>/transfer/',inventory.movement),
     path('assets/<int:pk>/check/',inventory.check),
     path('assets/<int:pk>/disposal/',inventory.disposal),

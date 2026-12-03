@@ -61,16 +61,100 @@ def _display(obj, field):
     return getter() if getter else getattr(obj, field, '')
 
 
+class Analysis:
+    """Dados calculados uma vez e usados pelo Excel e pelo PDF."""
+
+    def __init__(self, assets, today):
+        self.today = today
+        self.assets = list(assets)
+        self.spec_keys = []
+        self.records = []
+        self.stats = defaultdict(Counter)
+        self.totals = Counter()
+        self.value_total = Decimal('0')
+        self.maintenance_total = Decimal('0')
+        self.alerts = []
+        for a in self.assets:
+            if isinstance(a.tech_specs, dict):
+                for k in a.tech_specs:
+                    if str(k) not in self.spec_keys:
+                        self.spec_keys.append(str(k))
+        for a in self.assets:
+            self.records.append(self._record(a))
+
+    def _record(self, a):
+        today = self.today
+        tickets = sorted(a.tickets.all(), key=lambda t: t.created_at)
+        maint = sorted(a.maintenance.all(), key=lambda m: (m.date, m.pk))
+        checks = sorted(a.checks.all(), key=lambda c: c.checked_at)
+        moves = sorted(a.movements.all(), key=lambda m: m.created_at)
+        attachments = sorted(a.attachments.all(), key=lambda f: f.created_at)
+        files = Counter(f.kind for f in attachments)
+        disposal = _disposal(a)
+        maint_cost = sum((m.cost or Decimal('0')) for m in maint)
+        last_maint = maint[-1] if maint else None
+        next_date = last_maint.next_date if last_maint else None
+        overdue = bool(next_date and next_date < today and a.state != 'retired')
+        if a.warranty_expires_at is None:
+            warranty = 'Não informada'
+        elif a.warranty_expires_at < today:
+            warranty = 'Vencida'
+        elif (a.warranty_expires_at - today).days <= 90:
+            warranty = 'Vence em até 90 dias'
+        else:
+            warranty = 'Vigente'
+        rec = dict(
+            asset=a, tickets=tickets, maint=maint, checks=checks, moves=moves, attachments=attachments,
+            files=files, disposal=disposal, maint_cost=maint_cost, last_maint=last_maint, next_date=next_date,
+            overdue=overdue, warranty=warranty,
+            age=round((today - a.acquisition_date).days / 365.25, 1) if a.acquisition_date else None,
+            open_count=sum(1 for t in tickets if t.status in OPEN_TICKETS),
+            last_check=checks[-1] if checks else None, last_move=moves[-1] if moves else None,
+            specs=a.tech_specs if isinstance(a.tech_specs, dict) else {},
+            kind=_display(a, 'kind'), state=_display(a, 'state'),
+        )
+        contact = a.contact
+        self.totals['ativos'] += 1
+        self.stats['Empresa'][a.company.code] += 1
+        self.stats['Situação'][rec['state']] += 1
+        self.stats['Tipo'][rec['kind']] += 1
+        self.stats['Garantia'][warranty] += 1
+        self.value_total += a.purchase_value or Decimal('0')
+        self.maintenance_total += maint_cost
+        self.totals['sem_colaborador'] += 0 if contact else 1
+        self.totals['sem_termo'] += 0 if (files.get('signed_term') or not contact) else 1
+        self.totals['chamados_abertos'] += rec['open_count']
+        self.totals['manut_vencida'] += overdue
+        self.totals['sem_inventario'] += 0 if checks else 1
+        if overdue:
+            self.alerts.append((a.tag, a.name, f'Manutenção prevista para {next_date:%d/%m/%Y} vencida'))
+        if warranty == 'Vence em até 90 dias':
+            self.alerts.append((a.tag, a.name, f'Garantia vence em {a.warranty_expires_at:%d/%m/%Y}'))
+        if rec['open_count']:
+            self.alerts.append((a.tag, a.name, f"{rec['open_count']} chamado(s) em aberto"))
+        if contact and not files.get('signed_term') and a.state == 'active':
+            self.alerts.append((a.tag, a.name, f'Em uso por {contact.name} sem termo assinado anexado'))
+        return rec
+
+    def kpis(self):
+        t = self.totals
+        return [
+            ('Ativos no relatório', t['ativos'], None),
+            ('Valor total de aquisição', self.value_total, MONEY_FMT),
+            ('Custo total de manutenção', self.maintenance_total, MONEY_FMT),
+            ('Sem colaborador vinculado', t['sem_colaborador'], None),
+            ('Com colaborador e sem termo assinado', t['sem_termo'], None),
+            ('Chamados em aberto', t['chamados_abertos'], None),
+            ('Manutenções vencidas', t['manut_vencida'], None),
+            ('Nunca inventariados', t['sem_inventario'], None),
+        ]
+
+
 def build_asset_report(assets, *, today=None, generated_at=None, generated_by='', filter_label='Todos os ativos'):
     today = today or date.today()
     generated_at = generated_at or datetime.now()
-    assets = list(assets)
-    spec_keys = []
-    for a in assets:
-        if isinstance(a.tech_specs, dict):
-            for k in a.tech_specs:
-                if str(k) not in spec_keys:
-                    spec_keys.append(str(k))
+    an = Analysis(assets, today)
+    assets, spec_keys, alerts = an.assets, an.spec_keys, an.alerts
 
     wb = Workbook()
     summary = wb.active
@@ -92,79 +176,31 @@ def build_asset_report(assets, *, today=None, generated_at=None, generated_by=''
     ] + [f'Ficha: {k}' for k in spec_keys]
     ws.append(headers)
 
-    stats = defaultdict(Counter)
-    totals = Counter()
-    value_total = Decimal('0')
-    maintenance_total = Decimal('0')
-    alerts = []
-
-    for a in assets:
-        tickets = sorted(a.tickets.all(), key=lambda t: t.created_at)
-        maint = sorted(a.maintenance.all(), key=lambda m: (m.date, m.pk))
-        checks = sorted(a.checks.all(), key=lambda c: c.checked_at)
-        moves = sorted(a.movements.all(), key=lambda m: m.created_at)
-        files = Counter(f.kind for f in a.attachments.all())
-        disposal = _disposal(a)
-        maint_cost = sum((m.cost or Decimal('0')) for m in maint)
-        last_maint = maint[-1] if maint else None
-        next_date = last_maint.next_date if last_maint else None
-        overdue = bool(next_date and next_date < today and a.state != 'retired')
-        if a.warranty_expires_at is None:
-            warranty = 'Não informada'
-        elif a.warranty_expires_at < today:
-            warranty = 'Vencida'
-        elif (a.warranty_expires_at - today).days <= 90:
-            warranty = 'Vence em até 90 dias'
-        else:
-            warranty = 'Vigente'
-        age = round((today - a.acquisition_date).days / 365.25, 1) if a.acquisition_date else None
-        open_count = sum(1 for t in tickets if t.status in OPEN_TICKETS)
-        last_check = checks[-1] if checks else None
-        last_move = moves[-1] if moves else None
-        contact = a.contact
-        specs = a.tech_specs if isinstance(a.tech_specs, dict) else {}
+    for r in an.records:
+        a = r['asset']
+        tickets, maint, files, disposal = r['tickets'], r['maint'], r['files'], r['disposal']
+        last_maint, last_check, last_move, contact = r['last_maint'], r['last_check'], r['last_move'], a.contact
         row = [
-            a.company.code, a.company.name, a.tag, a.name, _display(a, 'kind'), _display(a, 'state'),
+            a.company.code, a.company.name, a.tag, a.name, r['kind'], r['state'],
             contact.name if contact else '', contact.phone if contact else '', contact.email if contact else '',
             a.location, a.serial, a.invoice_number, a.product_code,
-            a.acquisition_date, age, a.purchase_value, a.warranty_expires_at, warranty,
+            a.acquisition_date, r['age'], a.purchase_value, a.warranty_expires_at, r['warranty'],
             a.notes, _naive(a.created_at),
-            len(tickets), open_count, tickets[-1].code if tickets else '', _naive(tickets[-1].created_at) if tickets else None,
-            len(maint), maint_cost if maint else None, last_maint.date if last_maint else None, next_date,
-            'Sim' if overdue else ('Não' if next_date else ''),
+            len(tickets), r['open_count'], tickets[-1].code if tickets else '', _naive(tickets[-1].created_at) if tickets else None,
+            len(maint), r['maint_cost'] if maint else None, last_maint.date if last_maint else None, r['next_date'],
+            'Sim' if r['overdue'] else ('Não' if r['next_date'] else ''),
             _naive(last_check.checked_at) if last_check else None,
             ('Sim' if last_check.found else 'Não') if last_check else '',
             last_check.location if last_check else '', last_check.checked_by if last_check else '',
-            len(moves), _display(last_move, 'action') if last_move else '', _naive(last_move.created_at) if last_move else None,
+            len(r['moves']), _display(last_move, 'action') if last_move else '', _naive(last_move.created_at) if last_move else None,
             disposal.disposed_on if disposal else None, disposal.reason if disposal else '',
             ('Sim' if disposal.data_sanitized else 'Não') if disposal else '', disposal.approved_by if disposal else '',
             files.get('photo', 0), files.get('signed_term', 0), files.get('document', 0),
             'Sim' if files.get('signed_term') else 'Não',
-        ] + [_flat(specs.get(k, '')) for k in spec_keys]
+        ] + [_flat(r['specs'].get(k, '')) for k in spec_keys]
         ws.append(row)
-        if overdue:
+        if r['overdue']:
             ws.cell(ws.max_row, headers.index('Manutenção vencida') + 1).fill = PatternFill('solid', fgColor=ALERT)
-
-        totals['ativos'] += 1
-        stats['Empresa'][a.company.code] += 1
-        stats['Situação'][_display(a, 'state')] += 1
-        stats['Tipo'][_display(a, 'kind')] += 1
-        stats['Garantia'][warranty] += 1
-        value_total += a.purchase_value or Decimal('0')
-        maintenance_total += maint_cost
-        totals['sem_colaborador'] += 0 if contact else 1
-        totals['sem_termo'] += 0 if (files.get('signed_term') or not contact) else 1
-        totals['chamados_abertos'] += open_count
-        totals['manut_vencida'] += overdue
-        totals['sem_inventario'] += 0 if last_check else 1
-        if overdue:
-            alerts.append((a.tag, a.name, f'Manutenção prevista para {next_date:%d/%m/%Y} vencida'))
-        if warranty == 'Vence em até 90 dias':
-            alerts.append((a.tag, a.name, f'Garantia vence em {a.warranty_expires_at:%d/%m/%Y}'))
-        if open_count:
-            alerts.append((a.tag, a.name, f'{open_count} chamado(s) em aberto'))
-        if contact and not files.get('signed_term') and a.state == 'active':
-            alerts.append((a.tag, a.name, f'Em uso por {contact.name} sem termo assinado anexado'))
 
     formats = {
         'Data de aquisição': DATE_FMT, 'Fim da garantia': DATE_FMT, 'Última manutenção': DATE_FMT,
@@ -219,16 +255,7 @@ def build_asset_report(assets, *, today=None, generated_at=None, generated_by=''
     s['A2'] = f'Gerado em {generated_at:%d/%m/%Y %H:%M}' + (f' por {generated_by}' if generated_by else '') + f' · {filter_label}'
     s['A2'].font = Font(italic=True, color='666666')
     row = 4
-    kpis = [
-        ('Ativos no relatório', totals['ativos'], None),
-        ('Valor total de aquisição', value_total, MONEY_FMT),
-        ('Custo total de manutenção', maintenance_total, MONEY_FMT),
-        ('Sem colaborador vinculado', totals['sem_colaborador'], None),
-        ('Com colaborador e sem termo assinado', totals['sem_termo'], None),
-        ('Chamados em aberto', totals['chamados_abertos'], None),
-        ('Manutenções vencidas', totals['manut_vencida'], None),
-        ('Nunca inventariados', totals['sem_inventario'], None),
-    ]
+    kpis = an.kpis()
     _section(s, row, 'Indicadores')
     row += 1
     for name, value, fmt in kpis:
@@ -242,7 +269,7 @@ def build_asset_report(assets, *, today=None, generated_at=None, generated_by=''
         row += 1
         _section(s, row, f'Por {group.lower()}')
         row += 1
-        for name, count in sorted(stats[group].items(), key=lambda kv: (-kv[1], str(kv[0]))):
+        for name, count in sorted(an.stats[group].items(), key=lambda kv: (-kv[1], str(kv[0]))):
             s.cell(row, 1, name)
             s.cell(row, 2, count)
             row += 1

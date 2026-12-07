@@ -22,8 +22,8 @@ TRANSITIONS = {
 
 
 def audit(actor, action, obj, changes):
-    AuditLog.objects.create(actor=str(actor)[:150], action=action, object_type=type(obj).__name__,
-                            object_id=str(obj.pk), changes=changes)
+    AuditLog.objects.create(actor=str(actor)[:150], action=str(action)[:60], object_type=type(obj).__name__[:80],
+                            object_id=str(obj.pk)[:80], changes=changes)
 
 
 def company_ids(user):

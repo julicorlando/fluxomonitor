@@ -94,7 +94,7 @@ class FlowEvent(models.Model):
 class AuditLog(models.Model):
     at=models.DateTimeField(auto_now_add=True)
     actor=models.CharField(max_length=150,default='sistema')
-    action=models.CharField(max_length=20)
+    action=models.CharField(max_length=60)
     object_type=models.CharField(max_length=80)
     object_id=models.CharField(max_length=80)
     changes=models.JSONField(default=dict)

@@ -63,6 +63,13 @@ class InventoryLifecycleTests(TestCase):
             self.assertEqual(response['Content-Type'],'application/pdf')
             self.assertTrue(response.content.startswith(b'%PDF-'))
 
+    def test_audit_action_fits_longest_support_action(self):
+        # PostgreSQL recusa textos acima de max_length; SQLite não, por isso o teste é explícito.
+        from flow.models import AuditLog
+        longest=max(len(a) for a in ('support_asset_movement','support_inventory_check','support_asset_disposal',
+                                       'support_asset_attachment','support_assets_legacy_import'))
+        self.assertGreaterEqual(AuditLog._meta.get_field('action').max_length,longest)
+
     def test_transfer_maintains_history_and_requires_master_cross_company(self):
         response=self.client.post(f'/support/assets/{self.asset.pk}/transfer/',{
             'action':'transfer','company':self.other.pk,'location':'Almoxarifado','reason':'Mudança autorizada'})

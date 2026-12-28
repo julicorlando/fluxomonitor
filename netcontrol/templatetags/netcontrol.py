@@ -17,6 +17,11 @@ def dash(value):
 
 
 @register.filter
+def thousands(value):
+    return '—' if value is None else f'{value:,}'.replace(',', '.')
+
+
+@register.filter
 def short_port(name):
     """“port 12: Gigabit Copper” ocupa duas linhas na tabela; o número basta."""
     return str(name or '').split(':')[0]

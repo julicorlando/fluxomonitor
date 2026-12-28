@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static %}
 {% block title %}Painel de rede · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=links1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=printer1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">Infraestrutura / rede e periféricos</span><h1>Painel de rede</h1><p>MikroTik e switches gerenciáveis, com atualização contínua.</p></div>
 <div class="button-row noprint"><span class="pill" id="net-state" role="status">Conectando</span><button id="net-pause" class="secondary small">Pausar painel</button><button id="net-tv" class="secondary small">Modo TV ↗</button></div></header>
@@ -9,7 +9,7 @@
 <div class="empty-state panel"><strong>Nenhum equipamento disponível para o seu usuário</strong>{% if can_edit %}<p>Cadastre o primeiro MikroTik ou switch para começar.</p><a class="button" href="{% url 'netcontrol-asset-create' %}">Adicionar equipamento</a>{% else %}<p>Peça a um administrador acesso à sua empresa.</p>{% endif %}</div>
 {% else %}
 <div class="filters noprint"><label>Empresa<select id="net-company"><option value="">Todas</option>{% for c in companies %}<option value="{{ c.code }}">{{ c.code }}{% if c.name != c.code %} · {{ c.name }}{% endif %}</option>{% endfor %}</select></label>
-<label>Mostrar<select id="net-filter"><option value="">Todos os equipamentos</option><option value="problems">Somente com problema</option><option value="router">MikroTik / roteadores</option><option value="switch">Switches</option></select></label>
+<label>Mostrar<select id="net-filter"><option value="">Todos os equipamentos</option><option value="problems">Somente com problema</option><option value="router">MikroTik / roteadores</option><option value="switch">Switches</option><option value="printer">Impressoras</option></select></label>
 <a class="button secondary small push" href="{% url 'netcontrol-reports' %}">Relatórios</a>{% if can_edit %}<a class="button small" href="{% url 'netcontrol-asset-create' %}">Adicionar equipamento</a>{% endif %}</div>
 <section class="stats-grid" aria-label="Situação da rede">
 <div class="card stat-card primary"><span class="stat-label">Equipamentos online</span><div class="number" id="net-online">—</div><div class="stat-foot" id="net-online-foot">Aguardando dados</div></div>
@@ -23,4 +23,4 @@
 <div class="coverage-strip"><span id="net-updated">Aguardando a primeira consulta…</span><span>Consulta do painel a cada 5 s</span></div>
 <button id="net-tv-exit" class="tv-exit secondary">Sair do modo TV · Esc</button>
 {% endif %}{% endblock %}
-{% block scripts %}{% if has_assets %}<script src="{% static 'netcontrol/map.js' %}?v=links1" defer></script><script src="{% static 'netcontrol/panel.js' %}?v=rdp1" defer></script>{% endif %}{% endblock %}
+{% block scripts %}{% if has_assets %}<script src="{% static 'netcontrol/map.js' %}?v=links1" defer></script><script src="{% static 'netcontrol/panel.js' %}?v=printer1" defer></script>{% endif %}{% endblock %}

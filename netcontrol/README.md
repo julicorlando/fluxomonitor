@@ -4,8 +4,10 @@ Monitoramento somente leitura de MikroTik e switches gerenciáveis: `/netcontrol
 
 ## Quem coleta
 
-- **Agente coletor local** (`agent_netcontrol/`): para redes sem rota a partir do servidor. Suporta RouterOS API, SNMP v2c/v3 e HTTP/ICMP.
-- **Servidor** (`netcontrol_collector` no Compose): mantido para equipamentos já cadastrados e com rota. Suporta SNMP v2c e RouterOS REST v7, a cada 120 s. O mesmo serviço detecta agentes parados e aplica a retenção.
+- **Servidor** (`netcontrol_collector` no Compose): para equipamentos com rota a partir do servidor. Usa as mesmas leituras do agente, no intervalo de cada equipamento, e também RouterOS REST v7. O mesmo serviço detecta agentes parados e aplica a retenção.
+- **Agente coletor local** (`agent_netcontrol/`): para redes que o servidor não alcança. Suporta RouterOS API, SNMP v2c/v3 e HTTP/ICMP.
+
+O protocolo HTTP/ICMP não exige credencial. Se todos os equipamentos do servidor ficarem sem resposta ao mesmo tempo, só o roteador é dado como indisponível; os demais ficam com estado desconhecido.
 
 Equipamentos anteriores a esta versão continuam no modo servidor e sem empresa. Até um administrador definir a empresa, só administradores os veem.
 
@@ -29,7 +31,7 @@ Variáveis de ambiente continuam aceitas no modo servidor, somente com os prefix
 
 ## Disponibilidade
 
-Disponibilidade = tempo respondendo ÷ tempo com coleta. Um equipamento está disponível se responder a ping, página de gerência ou API/SNMP. Cada coleta vale até a próxima, com limite de três intervalos (mínimo de 180 s; 360 s no modo servidor). O tempo sem coleta aparece como cobertura e não entra na conta.
+Disponibilidade = tempo respondendo ÷ tempo com coleta. Um equipamento está disponível se responder a ping, página de gerência ou API/SNMP. Cada coleta vale até a próxima, com limite de três intervalos (mínimo de 180 s). O tempo sem coleta aparece como cobertura e não entra na conta.
 
 Falha apenas de credencial aparece como “Online · coleta falhou” e não conta como queda.
 

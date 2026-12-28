@@ -20,7 +20,6 @@ class NetworkAsset(models.Model):
     CRITICALITIES = [('critical','Crítica'),('high','Alta'),('normal','Normal'),('low','Baixa')]
     SNMP_AUTH = [('','Sem autenticação'),('MD5','MD5'),('SHA','SHA-1'),('SHA256','SHA-256'),('SHA512','SHA-512')]
     SNMP_PRIV = [('','Sem criptografia'),('DES','DES'),('AES','AES-128'),('AES256','AES-256')]
-    CENTRAL_PROTOCOLS = ('snmp','routeros')
     DEFAULT_PORTS = {'snmp':161,'snmpv3':161,'ros_api':8728,'routeros':443}
     SECRET_FIELDS = {'snmp':('community',),'snmpv3':('auth_key','priv_key'),'ros_api':('password',),'routeros':('password',)}
     name = models.CharField(max_length=120)
@@ -65,11 +64,8 @@ class NetworkAsset(models.Model):
 
     @property
     def tolerance(self):
-        """Mesmo critério dos contadores: três intervalos, mínimo de 180 s.
-
-        O coletor central roda a cada 120 s para todos, por isso a folga maior.
-        """
-        return timedelta(seconds=max(360 if self.collection_mode == 'central' else 180, self.expected_interval * 3))
+        """Mesmo critério dos contadores: três intervalos, mínimo de 180 s."""
+        return timedelta(seconds=max(180, self.expected_interval * 3))
 
     @property
     def effective_port(self):

@@ -64,7 +64,7 @@ services:
       NETCONTROL_RAW_DAYS: ${NETCONTROL_RAW_DAYS:-35}
       CRED_SG_CFTV: ${CRED_SG_CFTV:-}
       CRED_SG2: ${CRED_SG2:-}
-    command: ["/bin/sh", "-c", "while true; do python manage.py poll_network; python manage.py monitor_network; sleep 120; done"]
+    command: ["python", "manage.py", "poll_network", "--loop"]
     depends_on:
       web:
         condition: service_healthy

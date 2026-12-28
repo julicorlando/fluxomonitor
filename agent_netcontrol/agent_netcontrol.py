@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 BATCH = 25
 BATCH_BYTES = 700_000
 DEFAULTS = {'GESTI_URL': '', 'GESTI_TOKEN': '', 'AGENT_DB': 'agent_netcontrol.sqlite3', 'AGENT_LOG': 'agent_netcontrol.log',
@@ -388,6 +388,8 @@ COLUMNS = {'descr': IF + '2', 'type': IF + '3', 'speed': IF + '5', 'mac': IF + '
 SCALARS = {'descr': '1.3.6.1.2.1.1.1.0', 'uptime': '1.3.6.1.2.1.1.3.0'}
 MIKROTIK = {'voltage': '1.3.6.1.4.1.14988.1.1.3.8.0', 'temperature': '1.3.6.1.4.1.14988.1.1.3.10.0'}
 ETHERNET_TYPES = {6, 62, 69, 71, 117}
+# Intelbras reports its management interface with the Ethernet type.
+VIRTUAL = re.compile(r'(?:vlan|loopback|bridge|null)', re.I)
 
 
 def parse_snmp(scalars, tables):
@@ -425,7 +427,7 @@ def parse_snmp(scalars, tables):
         errors = [e for e in (get('in_err'), get('out_err')) if e is not None]
         oper = get('oper')
         ports.append({'index': index, 'name': name[:120], 'status': 'online' if oper == 1 else 'offline' if oper in (2, 6, 7) else 'unknown',
-                      'physical': (get('type') or 6) in ETHERNET_TYPES, 'mac': ':'.join(f'{b:02X}' for b in mac) if isinstance(mac, bytes) else '',
+                      'physical': (get('type') or 6) in ETHERNET_TYPES and not VIRTUAL.match(name), 'mac': ':'.join(f'{b:02X}' for b in mac) if isinstance(mac, bytes) else '',
                       'speed_bps': (get('high_speed') or 0) * 1_000_000 or get('speed'),
                       'rx': get('rx64') if get('rx64') is not None else get('rx32'), 'tx': get('tx64') if get('tx64') is not None else get('tx32'),
                       'err': sum(errors) if errors else None, 'crc': get('crc')})
@@ -539,7 +541,7 @@ class Collector:
         if device['protocol'] == 'snmpv3':
             needed = [name for name, option in (('auth_key', 'snmp_auth'), ('priv_key', 'snmp_priv')) if device.get(option)]
         if any(not device['credentials'].get(name) for name in needed):
-            checks['error'] = 'Agente sem a credencial deste equipamento'
+            checks['error'] = 'Credencial de leitura não informada'
             return sample
         key = f'log:{device["id"]}'
         try:
@@ -563,11 +565,10 @@ def all_failed(samples):
     return len(samples) > 1 and not any(s['checks'][k] for s in samples for k in ('icmp', 'web', 'management'))
 
 
-def mark_isolated(samples):
+def mark_isolated(samples, error='Computador do agente sem rede; estado dos equipamentos desconhecido'):
     """Tudo mudo e sem GesTi: provável falha do próprio computador, não dos equipamentos."""
     for sample in samples:
-        sample['checks'].update(icmp=None, web=None, management=None, latency_ms=None, packet_loss=None,
-                                error='Computador do agente sem rede; estado dos equipamentos desconhecido')
+        sample['checks'].update(icmp=None, web=None, management=None, latency_ms=None, packet_loss=None, error=error)
 
 
 class Agent:

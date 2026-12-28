@@ -1,8 +1,5 @@
 name: GesTi Rede (Android e agentes)
 on:
-  push:
-    branches: [feat/app-rede]
-    paths: ['android/**', 'netcontrol/static/netcontrol/host/**', 'agent_netcontrol/testes/**', '.github/workflows/gesti-rede-app.yml']
   workflow_dispatch:
 permissions:
   contents: write

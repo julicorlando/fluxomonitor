@@ -57,3 +57,15 @@ Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por
 ## Servidor em nuvem (RDP)
 
 O protocolo **Área de Trabalho Remota (RDP)** faz ping e o primeiro contato do RDP (porta 3389 por padrão), sem abrir sessão nem usar credencial. A disponibilidade segue a resposta do RDP; ping bloqueado não conta como falha. Endereços públicos aceitam somente este protocolo ou HTTP / ICMP. Se o próprio GesTi estiver sem internet, o estado fica desconhecido em vez de offline.
+
+## Aplicativo Android (GesTi Rede)
+
+`android/` tem o aplicativo: mostra `/netcontrol/` com navegação própria e consulta os incidentes a cada 15 minutos, com a sessão do usuário. O servidor reconhece `GesTiRede/` no User-Agent e troca o menu. O instalador assinado fica em `static/netcontrol/app/gesti-rede.apk` e é oferecido em `/netcontrol/app/`. Para uma versão nova: aumente `versionCode`, rode o workflow **GesTi Rede**, baixe o APK do branch `build/app-rede` e assine com a mesma chave, que não fica no repositório.
+
+## Descoberta, impressoras, servidores e câmeras
+
+- **Descoberta** (`/netcontrol/discovery/`): ARP, DHCP e vizinhos do MikroTik, lidos a cada 5 minutos pela RouterOS API. MAC aleatório (celulares) fica oculto. Registros sem contato por 30 dias são apagados.
+- **Impressoras:** tipo Impressora com SNMP lê suprimentos, bandejas, contador e erros (Printer-MIB).
+- **Servidores:** o agente em `static/netcontrol/host/` envia CPU, memória e discos para `/api/v1/netcontrol/host/`. O token vale para um único servidor e não lê nada.
+- **Câmeras, NVR e Access Points:** HTTP / ICMP com portas de serviço (ex.: 554).
+- O incidente **Precisa de atenção** cobre suprimento em até 10%, erro que para a impressora, disco com 90% ou mais e porta de serviço sem resposta, após duas leituras seguidas.

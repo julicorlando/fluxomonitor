@@ -2,7 +2,7 @@
 {% block title %}Painel de rede · GesTi{% endblock %}
 {% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=1">{% endblock %}
 {% block content %}
-<header class="page-heading"><div><span class="eyebrow">Infraestrutura / rede e periféricos</span><h1>Painel de rede</h1><p>MikroTik e switches gerenciáveis, com dados do agente coletor local.</p></div>
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / rede e periféricos</span><h1>Painel de rede</h1><p>MikroTik e switches gerenciáveis, com atualização contínua.</p></div>
 <div class="button-row noprint"><span class="pill" id="net-state" role="status">Conectando</span><button id="net-pause" class="secondary small">Pausar painel</button><button id="net-tv" class="secondary small">Modo TV ↗</button></div></header>
 {% if unassigned %}<p class="notice noprint">{{ unassigned }} equipamento{{ unassigned|pluralize }} sem empresa. Só administradores veem esses itens até a empresa ser definida em <a href="{% url 'netcontrol-devices' %}">Equipamentos de rede</a>.</p>{% endif %}
 {% if not has_assets %}

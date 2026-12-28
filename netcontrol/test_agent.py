@@ -160,6 +160,8 @@ class AgentUnitTests(SimpleTestCase):
         self.assertEqual((data['system']['uptime_seconds'], data['system']['cpu_percent'], data['system']['memory_percent']), (123, 20, 25))
         self.assertEqual((data['ports'][0]['speed_bps'], data['ports'][0]['err'], data['ports'][0]['mac']), (10 ** 9, 7, '58:10:8C:74:C3:E1'))
         self.assertFalse(data['ports'][1]['physical'])
+        vlan = local.parse_snmp({'uptime': 1}, {'name': {9: 'Vlan-interface1'}, 'type': {9: 6}, 'oper': {9: 1}})
+        self.assertFalse(vlan['ports'][0]['physical'])
 
     @skipUnless(HAS_ROUTEROS, 'librouteros não instalado')
     def test_real_routeros_library_against_protocol_server(self):

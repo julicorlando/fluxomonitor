@@ -1,16 +1,20 @@
+import os
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import Mock, patch
+
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
-from unittest.mock import patch
-import os
+from django.utils import timezone
 
 from flow.models import AuditLog
 from helpdesk.models import Company
 
-from .models import NetworkAsset, Site
-from .management.commands.poll_network import poll_snmp_asset, Command
+from .collector import CentralCollector, pending, reader
 from .crypto import CredentialError
+from .models import NetworkAsset
 from .testing import asset, user
-from .snmp import SnmpPollError, collect_snmp, parse_interface_table
 
 
 class NetworkAssetCreateTests(TestCase):
@@ -100,88 +104,96 @@ class NetworkAssetCreateTests(TestCase):
         self.assertNotIn('leitura-secreta', str(failure.exception))
 
 
-class SnmpCollectionTests(TestCase):
+class CentralCollectionTests(TestCase):
+    ANSWER = {'icmp': True, 'packet_loss': 0.0, 'latency_ms': 1.2}
+    SILENCE = {'icmp': False, 'packet_loss': 100.0, 'latency_ms': None}
+    DATA = {'system': {'uptime_seconds': 10}, 'ports': [
+        {'index': 1, 'name': 'port 1', 'status': 'online', 'physical': True, 'mac': '', 'speed_bps': 10 ** 9, 'rx': 0, 'tx': 0, 'err': 0, 'crc': 0},
+        {'index': 2, 'name': 'port 2', 'status': 'offline', 'physical': True, 'mac': '', 'speed_bps': 0, 'rx': 0, 'tx': 0, 'err': 0, 'crc': 0}]}
+
     def setUp(self):
-        self.site = Site.objects.create(name='Unidade SNMP')
-        self.asset = NetworkAsset.objects.create(
-            name='Switch Intelbras', kind='switch', site=self.site,
-            ip='192.168.0.2', protocol='snmp', credential_env='CRED_SG2',
-            enabled=True,
-        )
+        self.asset = asset('Switch Intelbras', collection_mode='central', credential_env='CRED_SG2', ip='192.168.0.2')
+        self.collector = CentralCollector()
 
-    @patch('netcontrol.management.commands.poll_network.collect_snmp')
-    def test_snmp_poll_updates_asset_interfaces_and_history(self, collect):
-        collect.return_value = {
-            'system_description': 'Intelbras SG 2404 PoE',
-            'interfaces': [
-                {'index': 1, 'name': 'GigabitEthernet1/0/1', 'status': 'online',
-                 'speed_bps': 1000000000, 'mac': '58:10:8C:74:C3:E1'},
-                {'index': 2, 'name': 'GigabitEthernet1/0/2', 'status': 'offline',
-                 'speed_bps': 1000000000, 'mac': '58:10:8C:74:C3:E2'},
-            ],
-        }
-        with patch.dict(os.environ, {'CRED_SG2': 'test-community-do-not-log'}):
-            Command().handle(asset=self.asset.pk)
-
+    def collect(self, *assets, ping=None, snmp=None, env='comunidade-do-servidor'):
+        replies = ping if callable(ping) else lambda *a: dict(ping or self.ANSWER)
+        with patch.object(reader, 'ping', side_effect=replies), patch.dict(os.environ, {'CRED_SG2': env}), \
+                patch.object(reader, 'collect_snmp', side_effect=snmp or [self.DATA] * 9) as query:
+            results = self.collector.collect(list(assets or [self.asset]))
         self.asset.refresh_from_db()
-        self.assertEqual(self.asset.last_status, 'online')
-        self.assertIsNotNone(self.asset.last_checked)
-        self.assertEqual(self.asset.samples.get().state, 'up')
-        self.assertEqual(self.asset.interfaces.count(), 2)
-        self.assertEqual(self.asset.interfaces.get(index=1).status, 'online')
-        self.assertEqual(self.asset.interfaces.get(index=2).status, 'offline')
-        self.assertTrue(self.asset.checks.latest('created_at').successful)
-        self.assertNotIn('test-community-do-not-log', self.asset.checks.latest('created_at').detail)
+        return results, query
 
-    def test_missing_environment_community_fails_without_network_request(self):
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('CRED_SG2', None)
-            with patch('netcontrol.management.commands.poll_network.collect_snmp') as collect:
-                with self.assertRaisesMessage(ValueError, 'não disponível no coletor'):
-                    poll_snmp_asset(self.asset)
-                Command().handle(asset=self.asset.pk)
-                collect.assert_not_called()
-        self.asset.refresh_from_db()
-        self.assertEqual(self.asset.last_status, 'error')
-        # A failed central query is inconclusive and never counts as downtime.
-        self.assertEqual(self.asset.samples.get().state, 'unknown')
+    def test_snmp_with_server_variable_updates_panel_ports_and_history(self):
+        _, query = self.collect()
+        self.assertEqual(query.call_args.args[0]['credentials'], {'community': 'comunidade-do-servidor'})
+        self.assertEqual((self.asset.last_status, self.asset.snapshot['latency_ms']), ('online', 1.2))
+        self.assertEqual(list(self.asset.interfaces.order_by('index').values_list('status', flat=True)), ['online', 'offline'])
+        self.assertTrue(self.asset.checks.get().successful)
+        self.collect()
+        self.assertEqual((self.asset.samples.count(), self.asset.checks.count()), (2, 1))
+
+    def test_encrypted_credential_has_priority(self):
+        self.asset.set_credentials({'community': 'cifrada'})
+        self.asset.save()
+        _, query = self.collect()
+        self.assertEqual(query.call_args.args[0]['credentials'], {'community': 'cifrada'})
+
+    def test_missing_or_forbidden_variable_keeps_ping_without_querying(self):
+        for name, env, text in (('CRED_SG2', '', 'não disponível'), ('SECRET_KEY', 'x', 'não permitida')):
+            self.asset.credential_env = name
+            _, query = self.collect(env=env)
+            query.assert_not_called()
+            self.assertEqual(self.asset.last_status, 'online')
+            self.assertIn(text, self.asset.last_error)
+
+    def test_devices_without_credentials_are_monitored_by_ping(self):
+        plain = asset('MikroTik', kind='router', protocol='http_icmp', collection_mode='central', ip='192.168.30.1')
+        self.collect(plain)
+        plain.refresh_from_db()
+        self.assertEqual((plain.last_status, plain.last_error), ('online', ''))
+
+    def test_failed_query_is_degraded_and_never_downtime(self):
+        self.collect(snmp=reader.AgentError('SNMP sem resposta'))
+        self.assertEqual((self.asset.last_status, self.asset.last_error), ('degraded', 'SNMP sem resposta'))
         self.assertFalse(self.asset.incidents.exists())
 
-    def test_central_collector_never_reads_other_server_variables(self):
-        self.asset.credential_env = 'SECRET_KEY'
-        with patch.dict(os.environ, {'SECRET_KEY': 'chave-do-servidor'}), patch('netcontrol.management.commands.poll_network.collect_snmp') as collect:
-            with self.assertRaisesMessage(ValueError, 'não permitida'):
-                poll_snmp_asset(self.asset)
-            collect.assert_not_called()
+    def test_router_outage_does_not_blame_the_switches(self):
+        router = asset('MikroTik', kind='router', protocol='http_icmp', collection_mode='central', ip='192.168.30.1')
+        failure = reader.AgentError('SNMP sem resposta')
+        self.collect(self.asset, router, ping=self.SILENCE, snmp=failure)
+        router.refresh_from_db()
+        self.assertEqual((router.last_status, self.asset.last_status), ('offline', 'error'))
+        self.assertEqual(self.asset.samples.get().state, 'unknown')
+        # With the router answering, a silent switch is a real outage.
+        self.collect(self.asset, router, ping=lambda ip, count: dict(self.ANSWER if ip == router.ip else self.SILENCE), snmp=failure)
+        self.assertEqual(self.asset.last_status, 'offline')
 
-    def test_agent_devices_are_not_polled_by_the_server(self):
-        NetworkAsset.objects.update(collection_mode='agent')
-        with patch('netcontrol.management.commands.poll_network.collect_snmp') as collect:
-            Command().handle(asset=None)
-            collect.assert_not_called()
+    def test_only_due_server_devices_are_selected(self):
+        asset('Do agente', ip='192.168.0.9')
+        self.assertEqual(pending(), [self.asset])
+        self.collect()
+        self.assertEqual(pending(), [])
+        self.assertEqual(pending(timezone.now() + timedelta(seconds=61)), [self.asset])
 
-    def test_snmp_collection_rejects_public_addresses(self):
-        with self.assertRaises(SnmpPollError):
-            collect_snmp('8.8.8.8', 'community-is-never-logged')
+    def test_unexpected_error_reaches_neither_log_nor_other_devices(self):
+        other = asset('Outro', protocol='http_icmp', collection_mode='central', ip='192.168.0.8')
+        with self.assertLogs('netcontrol.collector', 'ERROR') as logs:
+            results, _ = self.collect(self.asset, other, snmp=RuntimeError('comunidade-do-servidor'))
+        self.assertNotIn('comunidade-do-servidor', str(logs.output))
+        self.assertEqual(list(results), [other.pk])
 
-    def test_interface_table_parser_reads_port_name_status_speed_and_mac(self):
-        class Value:
-            def __init__(self, value): self.value = value
-            def prettyPrint(self): return str(self.value)
-            def __int__(self): return int(self.value)
-            def asOctets(self): return bytes.fromhex(self.value)
+    def test_routeros_rest_uses_the_same_fields(self):
+        router = asset('REST', secret={'password': 'senha'}, kind='router', protocol='routeros', username='monitor',
+                       collection_mode='central', ip='192.168.30.1')
+        replies = [Mock(json=Mock(return_value={'uptime': '1h', 'cpu-load': '3'})),
+                   Mock(json=Mock(return_value=[{'.id': '*1', 'name': 'ether1', 'type': 'ether', 'running': 'true'}]))]
+        with patch('requests.get', side_effect=replies):
+            self.collect(router)
+        router.refresh_from_db()
+        self.assertEqual((router.last_status, router.interfaces.get().name, router.snapshot['system']['cpu_percent']), ('online', 'ether1', 3.0))
 
-        result = parse_interface_table([
-            ('1.3.6.1.2.1.2.2.1.2.1', Value('GigabitEthernet1/0/1')),
-            ('1.3.6.1.2.1.2.2.1.5.1', Value(1000000000)),
-            ('1.3.6.1.2.1.2.2.1.6.1', Value('58108c74c3e1')),
-            ('1.3.6.1.2.1.2.2.1.8.1', Value(1)),
-            ('1.3.6.1.2.1.2.2.1.2.2', Value('GigabitEthernet1/0/2')),
-            ('1.3.6.1.2.1.2.2.1.8.2', Value(2)),
-            ('1.3.6.1.2.1.1.1.0', Value('not-an-ifTable-object')),
-        ])
-        self.assertEqual(result, [
-            {'index': 1, 'name': 'GigabitEthernet1/0/1', 'speed_bps': 1000000000,
-             'mac': '58:10:8C:74:C3:E1', 'status': 'online'},
-            {'index': 2, 'name': 'GigabitEthernet1/0/2', 'status': 'offline'},
-        ])
+    def test_command_runs_one_round(self):
+        with patch.object(reader, 'ping', return_value=dict(self.ANSWER)), patch.object(reader, 'collect_snmp', return_value=self.DATA):
+            call_command('poll_network', stdout=StringIO())
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.last_status, 'online')

@@ -1,17 +1,12 @@
 import ipaddress
-import re
 
 from django import forms
 
 from helpdesk.models import Company
 
 from . import access
+from .credentials import CREDENTIAL_ENV
 from .models import CollectorAgent, NetworkAsset
-
-# The central collector container also holds SECRET_KEY and the database URL.
-# Only variables with these prefixes may be sent to a device as a credential.
-CREDENTIAL_ENV = re.compile(r'(?:NETCONTROL|CRED)_[A-Z0-9_]{1,80}')
-
 
 def private_address(value):
     address = ipaddress.ip_address(value)
@@ -87,8 +82,6 @@ class NetworkAssetForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         protocol, central = data.get('protocol'), data.get('collection_mode') == 'central'
-        if central and protocol not in ('none', *NetworkAsset.CENTRAL_PROTOCOLS):
-            self.add_error('collection_mode', 'O servidor coleta somente SNMP v2c e RouterOS REST. Para este protocolo use o agente local.')
         if not central and protocol == 'routeros':
             self.add_error('protocol', 'RouterOS REST é coletado pelo servidor. No agente local use RouterOS API.')
         if protocol in ('routeros', 'ros_api', 'snmpv3') and not data.get('username'):
@@ -102,7 +95,7 @@ class NetworkAssetForm(forms.ModelForm):
         # Otherwise editing the IP would send the stored credential to another host.
         keep = bool(old and old.secret_ciphertext and not data.get('clear_secret') and old.protocol == protocol
                     and all(getattr(old, f) == data.get(f) for f in ('ip', 'port', 'collection_mode', 'snmp_auth', 'snmp_priv')))
-        uses_env = central and data.get('credential_env', old.credential_env if old else '')
+        uses_env = central and len(names) == 1 and data.get('credential_env', old.credential_env if old else '')
         if uses_env and 'credential_env' not in self.fields and data.get('ip') and data['ip'] != old.ip:
             self.add_error('ip', 'Este equipamento usa credencial do servidor. Peça a um administrador para mudar o endereço.')
         if names and not uses_env and len(typed) != len(names) and not (keep and not typed):

@@ -39,7 +39,7 @@ def pending(now=None):
 
 
 def describe(asset):
-    return {'id': asset.pk, 'name': asset.name, 'ip': asset.ip, 'protocol': asset.protocol, 'port': asset.effective_port,
+    return {'id': asset.pk, 'name': asset.name, 'kind': asset.kind, 'ip': asset.ip, 'protocol': asset.protocol, 'port': asset.effective_port,
             'web_port': asset.web_port, 'web_https': asset.web_https, 'username': asset.username, 'verify_tls': asset.verify_tls,
             'snmp_auth': asset.snmp_auth, 'snmp_priv': asset.snmp_priv}
 

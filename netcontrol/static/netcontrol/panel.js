@@ -24,7 +24,14 @@ function card(d){
     metric(metrics,'CPU',s.cpu_percent==null?'—':decimal(s.cpu_percent,0)+'%');metric(metrics,'Memória',s.memory_percent==null?'—':decimal(s.memory_percent,0)+'%');
     metric(metrics,'Temperatura',s.temperature_c==null?'—':decimal(s.temperature_c)+' °C');}
   box.append(metrics);
-  if(d.ports.length){
+  const pr=d.printer;
+  if(pr){
+    const list=node('ul','','net-supplies');
+    for(const i of pr.supplies.filter(i=>i.toner||i.low)){const item=node('li','',i.low?'low':'');item.append(node('span',i.name),node('strong',i.text));list.append(item);}
+    if(list.children.length)box.append(list);
+    box.append(node('p',[pr.state_label,pr.pages==null?'':fmt(pr.pages)+' páginas',...pr.trays.map(t=>t.name+': '+t.text)].filter(Boolean).join(' · '),'net-line'));
+    if(pr.problems.length)box.append(node('p',pr.problems.map(p=>p.label).join(', '),'net-line alert'));}
+  if(d.ports.length&&!pr){
     const up=d.ports.filter(p=>p.status==='online').length,list=node('ul','','net-ports');
     list.setAttribute('aria-label',`${up} de ${d.ports.length} portas com link`);
     for(const p of d.ports){const item=node('li','','net-port '+portClass(p)+(p.critical?' critical':''));
@@ -45,7 +52,7 @@ function render(data){
   $('#net-latency').textContent=s.latency_ms===null?'—':decimal(s.latency_ms)+' ms';$('#net-ports').textContent=`${s.ports_up} / ${s.ports_total}`;
   $('#net-port-errors').textContent=s.ports_with_errors?`${s.ports_with_errors} com erros hoje`:'Sem erros hoje';
   const list=$('#net-incidents');list.replaceChildren();$('#net-incidents-box').hidden=!data.incidents.length;
-  for(const i of data.incidents){const row=node('div','','timeline-row'),text=node('div');text.append(node('strong',`${i.label} · ${i.device}${i.port?' · '+i.port:''}`),node('p',i.detail,'net-line'));row.append(text,node('span','Desde '+time(i.opened_at),'pill '+(i.kind==='offline'?'bad':'warn')));list.append(row);}
+  for(const i of data.incidents){const row=node('div','','timeline-row'),text=node('div');text.append(node('strong',`${i.label} · ${i.device}${i.port?' · '+i.port:''}`),node('p',i.detail,'net-line'));row.append(text,node('span','Desde '+time(i.opened_at),'pill '+(['offline','printer'].includes(i.kind)?'bad':'warn')));list.append(row);}
   const host=$('#net-devices'),focused=document.activeElement?.closest('[data-device]')?.dataset.device,problem=new Set(data.incidents.map(i=>i.device_id));
   const rows=data.devices.filter(d=>!filter.value||(filter.value==='problems'?!['online','disabled'].includes(d.status)||problem.has(d.id):d.kind===filter.value));
   const order={offline:0,error:1,stale:2,degraded:3,online:4,unknown:5,disabled:6};rows.sort((a,b)=>order[a.status]-order[b.status]||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));

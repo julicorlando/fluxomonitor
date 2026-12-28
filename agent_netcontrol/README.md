@@ -20,6 +20,8 @@ Roda em um PC ou servidor da rede `192.168.0.x`, consulta MikroTik e switches em
   A porta 8728 trafega sem criptografia. Prefira a 8729 (`api-ssl`) quando houver certificado no roteador. Leases DHCP com `critico` no comentário são acompanhados individualmente.
 - **Switches**: habilite SNMP somente leitura e limite ao IP do agente. Prefira SNMP v3 se o modelo oferecer.
 
+- **Impressoras**: habilite SNMP somente leitura, cadastre com **Tipo: Impressora** e intervalo de 300 segundos. Exige o agente 1.1.0 ou mais recente.
+
 ## 3. Windows (.exe)
 
 1. Com Python 3.10 ou mais recente instalado, execute `build_windows.bat`. O resultado fica em `dist\agent_netcontrol.exe`. O executável precisa ser gerado no Windows.

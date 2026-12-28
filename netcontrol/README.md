@@ -46,6 +46,17 @@ Incidentes entram em `/alerts/` e `/audit/`. Se os avisos por WhatsApp estiverem
 
 Quedas repostas pela fila do agente entram no histórico sem gerar mensagem atrasada.
 
+## Impressoras
+
+Cadastre com **Tipo: Impressora** e protocolo SNMP (v2c ou v3). A coleta usa o padrão Printer-MIB (RFC 3805), sem depender da marca: toner e demais suprimentos, bandejas, contador total, estado, erros e mensagens do painel. Quando o fabricante não mede um nível, aparece “Disponível, sem medida”.
+
+- Toner ou outro suprimento com 10% ou menos abre o incidente **Suprimento baixo**.
+- Sem papel, papel atolado, porta aberta, sem toner, fora de linha ou assistência abre **Impressora precisa de atenção**.
+- O aviso por WhatsApp sai na primeira coleta em que o problema já dura 5 minutos.
+- Páginas de hoje e dos últimos 30 dias vêm da diferença do contador entre coletas.
+
+Um intervalo de 300 segundos basta para impressoras. O agente local precisa ser da versão 1.1.0 ou mais recente.
+
 ## Retenção
 
 Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por hora e por dia, usados nos relatórios, não são removidos.

@@ -210,7 +210,8 @@ class InterfaceDaily(models.Model):
 
 class NetworkIncident(models.Model):
     KINDS = [('offline','Equipamento indisponível'),('port_down','Queda de link'),
-             ('quality','Latência ou perda elevada'),('no_data','Sem dados da coleta')]
+             ('quality','Latência ou perda elevada'),('no_data','Sem dados da coleta'),
+             ('supply','Suprimento baixo'),('printer','Impressora precisa de atenção')]
     asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='incidents')
     interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.CASCADE, related_name='incidents')
     kind = models.CharField(max_length=10, choices=KINDS)

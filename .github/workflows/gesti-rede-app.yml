@@ -19,7 +19,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.13'}
       - run: gradle -p android assembleRelease assembleDebug lintRelease --no-daemon
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt websocket-client
       - name: GesTi de teste
         env: {SECRET_KEY: ci-only, DEBUG: '1', ALLOWED_HOSTS: '*'}
         run: |

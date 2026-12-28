@@ -1,9 +1,15 @@
-"""Percorre o aplicativo no emulador: login, abas, bloqueio de outras áreas e notificação."""
-import re
+"""Percorre o aplicativo no emulador: login, abas, bloqueio de outras áreas e notificação.
+
+A página é comandada pelo canal de depuração do WebView, aberto só na versão de teste.
+"""
+import json
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
+
+import websocket
 
 PACKAGE = 'br.com.shoppingcarpina.gestirede.teste'
 OUT = Path(sys.argv[1])
@@ -11,69 +17,79 @@ OUT = Path(sys.argv[1])
 
 def adb(*args, binary=False):
     result = subprocess.run(['adb', *args], capture_output=True, timeout=90)
-    return result.stdout if binary else result.stdout.decode('utf-8', 'replace')
+    return result.stdout if binary else result.stdout.decode('utf-8', 'replace').strip()
 
 
 def screen(name):
+    time.sleep(1.5)
     (OUT / f'{name}.png').write_bytes(adb('exec-out', 'screencap', '-p', binary=True))
 
 
-def nodes():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml')
-    return re.findall(r'<node [^>]+>', adb('shell', 'cat', '/sdcard/ui.xml'))
+def run(script):
+    """Executa na página atual; o endereço muda a cada navegação."""
+    pages = json.load(urllib.request.urlopen('http://127.0.0.1:9333/json', timeout=10))
+    page = next(p for p in pages if p['type'] == 'page')
+    connection = websocket.create_connection(page['webSocketDebuggerUrl'], timeout=20, suppress_origin=True)
+    try:
+        connection.send(json.dumps({'id': 1, 'method': 'Runtime.evaluate', 'params': {'expression': script, 'returnByValue': True}}))
+        while (answer := json.loads(connection.recv())).get('id') != 1:
+            pass
+        return answer['result'].get('result', {}).get('value')
+    finally:
+        connection.close()
 
 
-def find(pattern, seconds=60):
-    limit = time.time() + seconds
+def wait(condition, seconds=60):
+    limit, last = time.time() + seconds, ''
     while time.time() < limit:
-        for node in nodes():
-            if re.search(pattern, node):
-                x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
-                if x2 > x1 and y2 > y1:
-                    return (x1 + x2) // 2, (y1 + y2) // 2
-        time.sleep(2)
+        try:
+            if run(f'document.readyState==="complete"&&!!({condition})'):
+                return
+        except Exception as error:
+            last = repr(error)
+        time.sleep(1)
     screen('falha')
-    raise SystemExit(f'Não encontrado na tela: {pattern}')
+    raise SystemExit(f'Condição não atendida: {condition} {last}')
 
 
-def tap(pattern, seconds=60):
-    x, y = find(pattern, seconds)
-    adb('shell', 'input', 'tap', str(x), str(y))
+def tab(path, text):
+    run(f'document.querySelector(\'.app-tabs a[href="{path}"]\').click()')
+    wait(f'location.pathname==="{path}"&&document.querySelector("h1").textContent.includes("{text}")')
 
 
 adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')  # The emulator's own launcher may stall.
-adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS')
 adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS')
 adb('shell', 'am', 'start', '-n', f'{PACKAGE}/br.com.shoppingcarpina.gestirede.MainActivity')
-tap('resource-id="id_username"', 120)
-time.sleep(1)
-adb('shell', 'input', 'text', 'teste')
-adb('shell', 'input', 'keyevent', '61')
-adb('shell', 'input', 'text', 'senha-de-teste')
+for _ in range(60):
+    process = adb('shell', 'pidof', PACKAGE)
+    if process and f'webview_devtools_remote_{process}' in adb('shell', 'cat', '/proc/net/unix'):
+        break
+    time.sleep(2)
+adb('forward', 'tcp:9333', f'localabstract:webview_devtools_remote_{process}')
+wait('document.querySelector("#id_username")', 120)
 screen('1-login')
-adb('shell', 'input', 'keyevent', '66')
-find('text="Descobrir"')
-find('Impressora do financeiro')
+run('document.querySelector("#id_username").value="teste";document.querySelector("#id_password").value="senha-de-teste";document.querySelector("form.login-form button").click()')
+wait('location.pathname==="/netcontrol/"&&document.querySelector(".net-card")')
+wait('!document.querySelector(".gesti-sidebar")')
 screen('2-painel')
-tap('text="Aparelhos"')
-find('Equipamentos de rede')
-screen('3-aparelhos')
-tap('text="Descobrir"')
-find('Descobrir aparelhos')
-screen('4-descobrir')
-tap('text="Mapa"')
-find('Conexões de rede')
-screen('5-mapa')
+tab('/netcontrol/devices/', 'Equipamentos')
+tab('/netcontrol/discovery/', 'Descobrir')
+screen('3-descobrir')
+tab('/netcontrol/links/', 'Conexões')
+tab('/netcontrol/reports/', 'rede')
+run('location.href="/users/"')
+wait('location.pathname==="/netcontrol/"')
+print('Outras áreas do GesTi não abrem no aplicativo')
 adb('shell', 'input', 'keyevent', '3')
 time.sleep(3)
 print(adb('shell', 'cmd', 'jobscheduler', 'run', '-f', PACKAGE, '1'))
-for _ in range(15):
+for _ in range(20):
     time.sleep(2)
     if 'Precisa de atenção' in adb('shell', 'dumpsys', 'notification', '--noredact'):
         break
 else:
+    screen('falha')
     raise SystemExit('A notificação não apareceu')
 adb('shell', 'cmd', 'statusbar', 'expand-notifications')
-time.sleep(2)
-screen('6-notificacao')
+screen('4-notificacao')
 print('Aplicativo aprovado no emulador')

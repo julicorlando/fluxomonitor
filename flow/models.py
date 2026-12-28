@@ -343,3 +343,10 @@ class PreflightCheck(models.Model):
 class MonitorSnapshot(models.Model):
     checked_at=models.DateTimeField(default=timezone.now)
     healthy=models.BooleanField(default=False)
+
+class LoginThrottle(models.Model):
+    """Senhas incorretas recentes. A chave é um resumo, sem usuário nem endereço em claro."""
+    key=models.CharField(max_length=80,unique=True)
+    failures=models.PositiveIntegerField(default=0)
+    started_at=models.DateTimeField()
+    blocked_until=models.DateTimeField(null=True,blank=True)

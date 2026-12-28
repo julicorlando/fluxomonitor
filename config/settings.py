@@ -29,3 +29,4 @@ AUTH_PASSWORD_VALIDATORS=[{'NAME':'django.contrib.auth.password_validation.Minim
 
 MEDIA_ROOT=Path(os.getenv('PRIVATE_MEDIA_ROOT', str(BASE_DIR/'private_media')))
 WHITENOISE_MIMETYPES={'.apk':'application/vnd.android.package-archive'}
+AUTHENTICATION_BACKENDS=['flow.login_guard.LoginGuard','django.contrib.auth.backends.ModelBackend']

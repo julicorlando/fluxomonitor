@@ -37,6 +37,7 @@ class NetworkAsset(models.Model):
     port = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(65535)])
     web_port = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(65535)])
     web_https = models.BooleanField(default=False)
+    service_ports = models.CharField(max_length=60, blank=True)
     criticality = models.CharField(max_length=10, choices=CRITICALITIES, default='normal')
     expected_interval = models.PositiveIntegerField(default=60, validators=[MinValueValidator(30), MaxValueValidator(3600)])
     latency_alert_ms = models.PositiveIntegerField(default=100, validators=[MaxValueValidator(60000)])
@@ -50,6 +51,10 @@ class NetworkAsset(models.Model):
     snapshot = models.JSONField(default=dict, blank=True, editable=False)
     failure_streak = models.PositiveIntegerField(default=0, editable=False)
     quality_streak = models.PositiveIntegerField(default=0, editable=False)
+    attention_streak = models.PositiveIntegerField(default=0, editable=False)
+    # Last report of the agent installed on the server itself.
+    host = models.JSONField(default=dict, blank=True, editable=False)
+    host_at = models.DateTimeField(null=True, blank=True, editable=False)
     # Legacy central collector: name of an environment variable, not the secret itself.
     credential_env = models.CharField(max_length=100, blank=True, help_text='Nome da variável de ambiente com community SNMP ou senha RouterOS')
     username = models.CharField(max_length=80, blank=True)
@@ -74,6 +79,14 @@ class NetworkAsset(models.Model):
     @property
     def has_secret(self):
         return bool(self.secret_ciphertext)
+
+    @property
+    def services(self):
+        return [int(p) for p in self.service_ports.split(',') if p]
+
+    def host_data(self, now=None):
+        """Métricas do agente instalado no servidor, enquanto recentes."""
+        return self.host if self.host_at and (now or timezone.now()) - self.host_at <= timedelta(minutes=5) else {}
 
     def set_credentials(self, values):
         self.secret_ciphertext = crypto.encrypt(values)
@@ -143,6 +156,8 @@ class CollectorAgent(models.Model):
     can_ingest = models.BooleanField(default=True)
     can_read = models.BooleanField(default=False)
     deliver_credentials = models.BooleanField(default=False)
+    # Token of a server agent: reports only this device and reads nothing.
+    device = models.OneToOneField(NetworkAsset, null=True, blank=True, on_delete=models.CASCADE, related_name='host_agent')
     credentials_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     last_seen = models.DateTimeField(null=True, blank=True)
@@ -210,7 +225,7 @@ class InterfaceDaily(models.Model):
 
 class NetworkIncident(models.Model):
     KINDS = [('offline','Equipamento indisponível'),('port_down','Queda de link'),
-             ('quality','Latência ou perda elevada'),('no_data','Sem dados da coleta'),
+             ('quality','Latência ou perda elevada'),('attention','Precisa de atenção'),('no_data','Sem dados da coleta'),
              ('supply','Suprimento baixo'),('printer','Impressora precisa de atenção')]
     asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='incidents')
     interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.CASCADE, related_name='incidents')
@@ -229,6 +244,22 @@ class NetworkIncident(models.Model):
     @property
     def seconds(self):
         return max(0, ((self.resolved_at or timezone.now()) - self.opened_at).total_seconds())
+
+
+class DiscoveredHost(models.Model):
+    """Aparelho visto pelo roteador (ARP, DHCP e vizinhos), ainda sem cadastro."""
+    asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='discovered')
+    mac = models.CharField(max_length=17)
+    ip = models.GenericIPAddressField()
+    name = models.CharField(max_length=80, blank=True)
+    interface = models.CharField(max_length=80, blank=True)
+    platform = models.CharField(max_length=80, blank=True)
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField(db_index=True)
+    ignored = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['asset','mac'], name='netcontrol_unique_host')]
 
 
 class DeviceLog(models.Model):

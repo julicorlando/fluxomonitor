@@ -1,0 +1,8 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}Aplicativo Android · GesTi{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Rede e periféricos</span><h1>GesTi Rede para Android</h1><p>Painel, equipamentos, descoberta, mapa e relatórios de rede no celular, com o mesmo login do GesTi.</p></div>{% if available %}<a class="button" href="{% static 'netcontrol/app/gesti-rede.apk' %}" download>Baixar aplicativo</a>{% endif %}</header>
+{% if not available %}<p class="notice">O instalador ainda não foi publicado neste servidor.</p>{% endif %}
+<article><h2>Como instalar</h2><ol><li>Abra esta página no celular e toque em <strong>Baixar aplicativo</strong>.</li><li>Toque no arquivo baixado. O Android pede permissão para instalar apps desta fonte; autorize só o navegador usado.</li><li>Entre com seu usuário do GesTi e permita as notificações.</li></ol></article>
+<article><h2>Avisos no celular</h2><p>O aplicativo consulta a rede a cada 15 minutos, aproximadamente, mesmo fechado. O Android pode atrasar a consulta para economizar bateria. Os avisos imediatos do GesTi continuam funcionando como hoje.</p></article>
+{% endblock %}

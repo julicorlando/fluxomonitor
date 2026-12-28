@@ -255,6 +255,34 @@ def check_web(ip, port, https):
         connection.close()
 
 
+DISCOVER_SECONDS = 300
+MAC = re.compile(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}')
+
+
+def parse_hosts(arp, leases, neighbors):
+    """Aparelhos que o roteador conhece, um por MAC."""
+    hosts = {}
+
+    def note(row, ip, **extra):
+        mac = str(row.get('mac-address', '')).upper()
+        if not MAC.fullmatch(mac) or mac == '00:00:00:00:00:00':
+            return
+        host = hosts.setdefault(mac, {'mac': mac, 'ip': '', 'name': '', 'interface': '', 'platform': ''})
+        host['ip'] = host['ip'] or str(ip or '')
+        for key, value in extra.items():
+            host[key] = host[key] or str(value or '')
+    for row in arp or []:
+        if not truth(row.get('invalid')) and not truth(row.get('disabled')) and row.get('complete') not in ('false', False):
+            note(row, row.get('address'), interface=row.get('interface'))
+    for row in leases or []:
+        if row.get('status') == 'bound':
+            note(row, row.get('active-address') or row.get('address'), name=row.get('comment') or row.get('host-name'))
+    for row in neighbors or []:
+        note(row, row.get('address') or row.get('address4'), name=row.get('identity'), interface=row.get('interface'),
+             platform=' '.join(str(row[k]) for k in ('platform', 'board') if row.get(k)))
+    return [h for h in hosts.values() if h['ip']][:1000]
+
+
 # --- MikroTik: RouterOS API -----------------------------------------------------------
 
 def whole(value):
@@ -364,8 +392,12 @@ def collect_routeros(device, last_log):
         # Internal ids instead of names, which may contain commas.
         ids = ','.join(row['.id'] for row in read('/interface/ethernet/print') or [] if '.id' in row)
         rates = (read('/interface/ethernet/monitor', '=numbers=' + ids, '=once=') or []) if ids else []
-        return parse_routeros((read('/system/resource/print', required=True) or [{}])[0], read('/system/health/print') or [], interfaces,
-                              read('/interface/ethernet/print', '=stats=') or [], rates, read('/ip/dhcp-server/lease/print'), read('/log/print') or [], last_log)
+        leases = read('/ip/dhcp-server/lease/print')
+        data = parse_routeros((read('/system/resource/print', required=True) or [{}])[0], read('/system/health/print') or [], interfaces,
+                              read('/interface/ethernet/print', '=stats=') or [], rates, leases, read('/log/print') or [], last_log)
+        if device.get('discover'):
+            data['hosts'] = parse_hosts(read('/ip/arp/print'), leases, read('/ip/neighbor/print'))
+        return data
     except (LibRouterosError, OSError, UnicodeError) as error:
         raise AgentError(f'API MikroTik não respondeu ou recusou o acesso ({type(error).__name__})') from None
     finally:
@@ -600,6 +632,7 @@ def collect_snmp(device):
 class Collector:
     def __init__(self, config, store):
         self.config, self.store = config, store
+        self.discovered = {}
         self.counters = {}
 
     def rates(self, device_id, ports, at):
@@ -636,6 +669,8 @@ class Collector:
             checks['error'] = 'Credencial de leitura não informada'
             return sample
         key = f'log:{device["id"]}'
+        if device['protocol'] == 'ros_api':
+            device = {**device, 'discover': time.monotonic() >= self.discovered.get(device['id'], 0)}
         try:
             data = collect_routeros(device, self.store.get(key)) if device['protocol'] == 'ros_api' else collect_snmp(device)
         except AgentError as error:
@@ -644,6 +679,9 @@ class Collector:
         checks['management'] = True
         sample['system'] = data['system']
         sample['interfaces'] = self.rates(device['id'], data['ports'][:512], time.monotonic())
+        if 'hosts' in data:
+            sample['hosts'] = data['hosts']
+            self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
         for key in ('dhcp', 'printer'):
             if key in data:
                 sample[key] = data[key]

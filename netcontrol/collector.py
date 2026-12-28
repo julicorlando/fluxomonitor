@@ -59,11 +59,19 @@ class CentralCollector:
         sample = self.probe(device, timezone.now().isoformat())
         if asset.protocol == 'routeros' and not problem:
             self.read_rest(asset, device, sample)
+        if asset.services and asset.protocol == 'http_icmp':
+            self.read_services(asset, sample)
         if asset.protocol == 'rdp':
             self.read_rdp(asset, sample)
         if problem and sample['checks']['management'] is None:
             sample['checks']['error'] = problem
         return sample
+
+    @staticmethod
+    def read_services(asset, sample):
+        sample['services'] = [{'port': port, 'ok': rdp.port_open(asset.ip, port)} for port in asset.services]
+        if any(s['ok'] for s in sample['services']):
+            sample['checks']['management'] = True
 
     @staticmethod
     def read_rdp(asset, sample):

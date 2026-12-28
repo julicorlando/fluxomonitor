@@ -2,6 +2,8 @@ import hashlib
 import secrets
 
 from django.contrib import messages
+from django.contrib.staticfiles import finders
+from django.contrib.staticfiles.storage import staticfiles_storage
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import transaction
 from django.http import JsonResponse
@@ -14,6 +16,7 @@ from django.views.decorators.http import require_POST
 from flow.models import ApiKey
 
 from . import access, printers
+from .attention import issues
 from .audit import record
 from .forms import AgentForm, NetworkAssetForm
 from .links import link_rows, neighbours
@@ -65,7 +68,7 @@ def devices(request):
 @never_cache
 def device_form(request, pk=None):
     asset = get_object_or_404(access.visible_assets(request.user), pk=pk) if pk else None
-    form = NetworkAssetForm(request.POST or None, instance=asset, user=request.user)
+    form = NetworkAssetForm(request.POST or None, instance=asset, user=request.user, initial={} if asset else suggested(request.GET))
     if request.method == 'POST' and form.is_valid():
         asset = form.save()
         messages.success(request, f'Equipamento “{asset.name}” salvo.')
@@ -74,7 +77,7 @@ def device_form(request, pk=None):
         ('Identificação', 'Como o equipamento aparece no painel e nos relatórios.',
          ('name', 'kind', 'company', 'location', 'criticality', 'site', 'manufacturer', 'model', 'patrimony', 'mac')),
         ('Rede e coleta', 'As consultas são somente leitura.',
-         ('ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'expected_interval', 'latency_alert_ms', 'sla_target', 'enabled')),
+         ('ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'service_ports', 'expected_interval', 'latency_alert_ms', 'sla_target', 'enabled')),
         ('Credencial de leitura', 'Guardada de forma cifrada. Depois de salva, não é exibida novamente.',
          ('username', 'verify_tls', 'snmp_auth', 'snmp_priv', 'password', 'community', 'auth_key', 'priv_key', 'credential_env', 'clear_secret')),
     ]
@@ -82,6 +85,37 @@ def device_form(request, pk=None):
                  and not (n == 'clear_secret' and not (asset and asset.has_secret))]} for title, text, names in groups]
     return render(request, 'netcontrol/device_form.html', {'form': form, 'sections': sections, 'asset': asset},
                   status=400 if form.errors else 200)
+
+
+def suggested(query):
+    """Valores vindos da tela de descoberta; o formulário ainda valida tudo."""
+    values = {k: query[k][:120] for k in ('name', 'ip', 'mac', 'kind', 'manufacturer', 'web_port', 'service_ports') if query.get(k)}
+    return {**values, 'protocol': 'http_icmp', 'collection_mode': 'central'} if values else {}
+
+
+@login_required
+@administrator
+@require_POST
+@never_cache
+def host_token(request, pk):
+    """Gera (ou troca) o token do agente instalado em um servidor."""
+    asset = get_object_or_404(access.visible_assets(request.user), pk=pk, kind='server')
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with transaction.atomic():
+        agent = CollectorAgent.objects.select_related('api_key').filter(device=asset).first()
+        if agent:
+            ApiKey.objects.filter(pk=agent.api_key_id).update(digest=digest, enabled=True)
+        else:
+            key = ApiKey.objects.create(name=f'servidor {asset.pk}: {asset.name}'[:100], can_read=False, can_ingest=False, digest=digest)
+            agent = CollectorAgent.objects.create(name=f'Servidor {asset.pk}: {asset.name}'[:100], api_key=key, can_ingest=False, device=asset)
+        record('netcontrol_host_token', agent, {'equipamento': asset.name}, request.user.get_username())
+    return render(request, 'netcontrol/host_token.html', {'asset': asset, 'token': token, 'base': f'{request.scheme}://{request.get_host()}'})
+
+
+@login_required
+def app_page(request):
+    return render(request, 'netcontrol/app.html', {'available': bool(finders.find('netcontrol/app/gesti-rede.apk')) or staticfiles_storage.exists('netcontrol/app/gesti-rede.apk')})
 
 
 def legacy_create(request):
@@ -101,6 +135,7 @@ def device_detail(request, pk):
         'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot,
         'printer': printers.describe(asset.snapshot['printer']) if asset.snapshot.get('printer') else None,
         'usage': printers.usage(asset) if asset.kind == 'printer' else None,
+        'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
         'ports': ports, 'logs': asset.logs.all()[:50],
         'incidents': asset.incidents.select_related('interface')[:30]})
 

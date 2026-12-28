@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static %}
 {% block title %}{% if link %}Editar conexão{% else %}Adicionar conexão{% endif %} · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=links1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=app1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>{% if link %}Editar conexão{% else %}Adicionar conexão{% endif %}</h1><p>Isto registra o cabo entre dois equipamentos. Nada é alterado neles.</p></div><a class="button secondary small" href="{% url 'netcontrol-links' %}">Voltar às conexões</a></header>
 {% if form.errors %}<div class="notice danger" role="alert">{% if form.non_field_errors %}{{ form.non_field_errors }}{% else %}Revise os campos indicados.{% endif %}</div>{% endif %}
@@ -11,4 +11,4 @@
 <div class="button-row"><button>Salvar conexão</button>{% if not link %}<button name="another" value="1" class="secondary">Salvar e adicionar outra</button>{% endif %}<a class="button secondary" href="{% url 'netcontrol-links' %}">Cancelar</a></div></form>
 {{ ports|json_script:'port-options' }}
 {% endblock %}
-{% block scripts %}<script src="{% static 'netcontrol/links.js' %}?v=links1" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'netcontrol/links.js' %}?v=app1" defer></script>{% endblock %}

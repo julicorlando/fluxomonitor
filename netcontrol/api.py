@@ -10,9 +10,10 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from .access import visible_assets
+from .attention import review
 from .audit import record
 from .crypto import CredentialError
-from .ingest import MAX_SAMPLES, SampleError, clean_sample, digest_of, finish_batch, record_sample, text
+from .ingest import BIG, MAX_SAMPLES, SampleError, clean_sample, digest_of, finish_batch, number, record_sample, section, text
 from .models import CollectorAgent, NetworkAsset
 from .status import panel
 
@@ -97,6 +98,44 @@ def ingest(request):
     finish_batch(stamps, now)
     CollectorAgent.objects.filter(pk=request.agent.pk).update(**contact)
     return reply({'accepted': accepted, 'duplicates': duplicates, 'rejected': rejected, 'server_time': now.isoformat()})
+
+
+def clean_host(raw):
+    if not isinstance(raw, dict):
+        raise BatchError('Envie um objeto')
+    disks = []
+    for item in section(raw, 'disks', list, 30):
+        total, free = number(item, 'total', 1, BIG, True), number(item, 'free', 0, BIG, True)
+        if total is None or free is None or free > total:
+            raise BatchError('Disco com tamanho inválido')
+        disks.append({'name': text(item, 'name', 60, True), 'total': total, 'free': free, 'percent': round(100 * (total - free) / total, 1)})
+    return {'cpu_percent': number(raw, 'cpu_percent', 0, 100), 'memory_percent': number(raw, 'memory_percent', 0, 100),
+            'uptime_seconds': number(raw, 'uptime_seconds', 0, BIG, True), 'os': text(raw, 'os', 120), 'hostname': text(raw, 'hostname', 100), 'disks': disks}
+
+
+@csrf_exempt
+@authorize('device_id')
+def host(request):
+    """CPU, memória e discos enviados pelo agente instalado no próprio servidor."""
+    if request.method != 'POST':
+        return reply({'error': 'Use POST'}, 405)
+    try:
+        payload = json.loads(request.body, parse_constant=reject_constant)
+        data = clean_host(payload)
+    except RequestDataTooBig:
+        return reply({'error': 'Envio maior que 1 MB'}, 413)
+    except (BatchError, SampleError) as error:
+        return reply({'error': str(error)}, 400)
+    except (ValueError, RecursionError):
+        return reply({'error': 'JSON inválido'}, 400)
+    now = timezone.now()
+    with transaction.atomic():
+        asset = NetworkAsset.objects.select_for_update(of=('self',)).select_related('company').get(pk=request.agent.device_id)
+        asset.host, asset.host_at = data, now
+        review(asset, now, now)
+        asset.save(update_fields=['host', 'host_at', 'attention_streak'])
+    CollectorAgent.objects.filter(pk=request.agent.pk).update(last_seen=now, hostname=data['hostname'], version=text(payload, 'version', 30))
+    return reply({'ok': True})
 
 
 def describe(asset):

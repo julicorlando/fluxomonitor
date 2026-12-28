@@ -30,7 +30,7 @@ class NetworkAssetForm(forms.ModelForm):
     class Meta:
         model = NetworkAsset
         fields = ('name', 'kind', 'company', 'location', 'criticality', 'site', 'manufacturer', 'model', 'patrimony', 'mac',
-                  'ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'expected_interval',
+                  'ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'service_ports', 'expected_interval',
                   'latency_alert_ms', 'sla_target', 'enabled',
                   'username', 'verify_tls', 'snmp_auth', 'snmp_priv', 'credential_env')
         labels = {
@@ -38,6 +38,7 @@ class NetworkAssetForm(forms.ModelForm):
             'site': 'Unidade (opcional)', 'manufacturer': 'Fabricante', 'model': 'Modelo', 'patrimony': 'Patrimônio', 'mac': 'MAC',
             'ip': 'Endereço IP', 'collection_mode': 'Quem coleta', 'protocol': 'Protocolo', 'port': 'Porta da API / SNMP / RDP',
             'web_port': 'Porta da página de gerência', 'web_https': 'A página de gerência usa HTTPS',
+            'service_ports': 'Portas de serviço a verificar',
             'expected_interval': 'Intervalo esperado de coleta (segundos)', 'latency_alert_ms': 'Alertar latência a partir de (ms)',
             'sla_target': 'Meta de disponibilidade (%)', 'enabled': 'Monitoramento ativo', 'username': 'Usuário de leitura',
             'verify_tls': 'Exigir certificado válido na API', 'snmp_auth': 'Autenticação SNMPv3', 'snmp_priv': 'Criptografia SNMPv3',
@@ -46,6 +47,7 @@ class NetworkAssetForm(forms.ModelForm):
         help_texts = {
             'port': 'Vazio usa o padrão: 8728 na API MikroTik, 161 no SNMP, 3389 no RDP. Informe 8729 para a API com TLS.',
             'web_port': 'Ex.: 80 ou 443. Vazio não verifica a página.',
+            'service_ports': 'Ex.: 554 (vídeo da câmera), 8000. Até 5, separadas por vírgula. Avisa se uma delas parar de responder.',
             'latency_alert_ms': '0 desativa. O alerta abre após três coletas seguidas acima do limite.',
             'verify_tls': 'Desmarque se a API com TLS (8729) usa certificado autoassinado.',
             'credential_env': 'Nome da variável, não o segredo. Prefixos aceitos: NETCONTROL_ e CRED_.',
@@ -74,6 +76,13 @@ class NetworkAssetForm(forms.ModelForm):
             raise forms.ValidationError('Este endereço não pode ser monitorado.')
         return value
 
+    def clean_service_ports(self):
+        ports = self.cleaned_data.get('service_ports', '').replace(';', ',').replace(' ', ',').split(',')
+        ports = list(dict.fromkeys(p for p in ports if p))
+        if len(ports) > 5 or not all(p.isascii() and p.isdigit() and len(p) <= 5 and 1 <= int(p) <= 65535 for p in ports):
+            raise forms.ValidationError('Informe até 5 portas entre 1 e 65535, separadas por vírgula.')
+        return ','.join(str(int(p)) for p in ports)
+
     def clean_credential_env(self):
         name = self.cleaned_data.get('credential_env', '').strip()
         if name and not CREDENTIAL_ENV.fullmatch(name):
@@ -85,6 +94,8 @@ class NetworkAssetForm(forms.ModelForm):
         protocol, central = data.get('protocol'), data.get('collection_mode') == 'central'
         if not central and protocol == 'routeros':
             self.add_error('protocol', 'RouterOS REST é coletado pelo servidor. No agente local use RouterOS API.')
+        if data.get('service_ports') and (protocol != 'http_icmp' or not central):
+            self.add_error('service_ports', 'Disponível com HTTP / ICMP e coleta pelo servidor GesTi.')
         if not central and protocol == 'rdp':
             self.add_error('collection_mode', 'A Área de Trabalho Remota é verificada pelo servidor GesTi.')
         # Credentials and management protocols never leave the internal network.

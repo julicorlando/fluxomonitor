@@ -139,15 +139,6 @@ def clean_sample(raw, now):
             'total': number(dhcp, 'total', 0, 1000000, True), 'bound': number(dhcp, 'bound', 0, 1000000, True),
             'critical': [{key: text(lease, key, 80) for key in ('address', 'mac', 'host', 'comment', 'status')}
                          for lease in section(dhcp, 'critical', list, 50)]}
-    if raw.get('printer'):
-        printer = section(raw, 'printer', dict)
-        errors = printer.get('errors') or []
-        if not isinstance(errors, list) or len(errors) > 20 or not all(isinstance(e, str) for e in errors):
-            raise bad('errors da impressora em formato inválido')
-        data['printer'] = {
-            'pages': number(printer, 'pages', 0, BIG, True), 'errors': [e[:30] for e in errors],
-            **{key: [{'name': text(i, 'name', 80, True), 'percent': number(i, 'percent', 0, 100), 'empty': flag(i, 'empty') is True}
-                     for i in section(printer, key, list, 20)] for key in ('supplies', 'trays')}}
     data['services'] = [{'port': number(i, 'port', 1, 65535, True), 'ok': flag(i, 'ok') is True} for i in section(raw, 'services', list, 10)]
     data['hosts'] = {}
     for item in section(raw, 'hosts', list, 1000):
@@ -193,7 +184,7 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
         totals = {key: sum(i[key] or 0 for i in ports) if any(i[key] is not None for i in ports) else None for key in ('rx_bps', 'tx_bps')}
         totals = {key: value if value is None else min(value, BIG) for key, value in totals.items()}
         public = {'checks': data['checks'], 'error': data['error'], 'system': data['system']}
-        for key in ('dhcp', 'printer', 'services'):
+        for key in ('dhcp', 'services'):
             if data.get(key):
                 public[key] = data[key]
         sample, created = DeviceSample.objects.get_or_create(asset=asset, event_id=data['event_id'], defaults={

@@ -16,7 +16,7 @@ from django.views.decorators.http import require_POST
 from flow.models import ApiKey
 
 from . import access
-from .attention import PRINTER_LABELS, issues
+from .attention import issues
 from .audit import record
 from .forms import AgentForm, NetworkAssetForm
 from .links import link_rows, neighbours
@@ -87,10 +87,6 @@ def device_form(request, pk=None):
                   status=400 if form.errors else 200)
 
 
-def printer_view(printer):
-    return {**printer, 'errors': [PRINTER_LABELS.get(e, e) for e in printer['errors']]} if printer else None
-
-
 def suggested(query):
     """Valores vindos da tela de descoberta; o formulário ainda valida tudo."""
     values = {k: query[k][:120] for k in ('name', 'ip', 'mac', 'kind', 'manufacturer', 'web_port', 'service_ports') if query.get(k)}
@@ -136,8 +132,7 @@ def device_detail(request, pk):
         port.peer = peers.get(port.pk)
     return render(request, 'netcontrol/device_detail.html', {
         'asset': asset, 'status': status, 'status_label': STATUS_LABELS.get(status, status), 'can_edit': access.can_edit(request.user),
-        'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot, 'printer': printer_view(asset.snapshot.get('printer')),
-        'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
+        'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot, 'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
         'ports': ports, 'logs': asset.logs.all()[:50],
         'incidents': asset.incidents.select_related('interface')[:30]})
 

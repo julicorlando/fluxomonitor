@@ -25,8 +25,6 @@ function card(d){
     if(d.host?.disks?.length){const full=d.host.disks.reduce((a,b)=>b.percent>a.percent?b:a);metric(metrics,'Disco '+full.name,decimal(full.percent,0)+'%');}
     else metric(metrics,'Temperatura',s.temperature_c==null?'—':decimal(s.temperature_c)+' °C');}
   box.append(metrics);
-  const supplies=(d.printer?.supplies||[]).filter(x=>x.percent!=null);
-  if(supplies.length)box.append(node('p',supplies.map(x=>`${x.name} ${x.percent}%`).join(' · '),'net-line'));
   if(d.services?.length)box.append(node('p','Portas: '+d.services.map(x=>`${x.port} ${x.ok?'responde':'sem resposta'}`).join(' · '),'net-line'));
   if(d.ports.length){
     const up=d.ports.filter(p=>p.status==='online').length,list=node('ul','','net-ports');
@@ -35,7 +33,7 @@ function card(d){
       const text=[p.name+(p.critical?' (crítica)':''),{online:'com link'+(p.speed_bps?' a '+rate(p.speed_bps):''),offline:'sem link',unknown:'estado desconhecido'}[p.status],p.errors?fmt(p.errors)+' erros hoje':'',p.drops?fmt(p.drops)+' quedas hoje':'',p.status==='online'&&p.rx_bps!==null?`RX ${rate(p.rx_bps)}, TX ${rate(p.tx_bps)}`:''].filter(Boolean).join(' · ');
       item.title=text;item.setAttribute('aria-label',text);list.append(item);}
     box.append(node('p',`${up} de ${d.ports.length} portas com link · RX ${rate(d.rx_bps)} · TX ${rate(d.tx_bps)}`,'net-line'),list);}
-  const extra=[d.printer?.pages!=null?fmt(d.printer.pages)+' páginas impressas':'',d.protocol==='rdp'&&d.management!=null?(d.management?'Área de Trabalho Remota responde':'Área de Trabalho Remota não responde'):'',s.uptime_seconds==null?'':'Ligado há '+uptime(s.uptime_seconds),s.voltage_v==null?'':decimal(s.voltage_v)+' V',d.dhcp?`DHCP: ${d.dhcp.bound??'—'} de ${d.dhcp.total??'—'} ativos`:'',d.web===null||d.web===undefined?'':d.web?'Página de gerência responde':'Página de gerência não responde'].filter(Boolean);
+  const extra=[d.protocol==='rdp'&&d.management!=null?(d.management?'Área de Trabalho Remota responde':'Área de Trabalho Remota não responde'):'',s.uptime_seconds==null?'':'Ligado há '+uptime(s.uptime_seconds),s.voltage_v==null?'':decimal(s.voltage_v)+' V',d.dhcp?`DHCP: ${d.dhcp.bound??'—'} de ${d.dhcp.total??'—'} ativos`:'',d.web===null||d.web===undefined?'':d.web?'Página de gerência responde':'Página de gerência não responde'].filter(Boolean);
   if(extra.length)box.append(node('p',extra.join(' · '),'net-line'));
   const missing=(d.dhcp?.critical||[]).filter(l=>l.status!=='bound');
   if(missing.length)box.append(node('p','Lease crítico inativo: '+missing.map(l=>l.comment||l.host||l.address).join(', '),'net-line alert'));

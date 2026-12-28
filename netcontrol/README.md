@@ -65,7 +65,6 @@ O protocolo **Área de Trabalho Remota (RDP)** faz ping e o primeiro contato do 
 ## Descoberta, impressoras, servidores e câmeras
 
 - **Descoberta** (`/netcontrol/discovery/`): ARP, DHCP e vizinhos do MikroTik, lidos a cada 5 minutos pela RouterOS API. MAC aleatório (celulares) fica oculto. Registros sem contato por 30 dias são apagados.
-- **Impressoras:** tipo Impressora com SNMP lê suprimentos, bandejas, contador e erros (Printer-MIB).
 - **Servidores:** o agente em `static/netcontrol/host/` envia CPU, memória e discos para `/api/v1/netcontrol/host/`. O token vale para um único servidor e não lê nada.
 - **Câmeras, NVR e Access Points:** HTTP / ICMP com portas de serviço (ex.: 554).
-- O incidente **Precisa de atenção** cobre suprimento em até 10%, erro que para a impressora, disco com 90% ou mais e porta de serviço sem resposta, após duas leituras seguidas.
+- O incidente **Precisa de atenção** cobre disco com 90% ou mais e porta de serviço sem resposta, após duas leituras seguidas.

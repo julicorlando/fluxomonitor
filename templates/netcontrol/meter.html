@@ -1,1 +1,0 @@
-{% load l10n %}<div class="meter"><span>{{ item.name }}</span><span>{% if item.percent is not None %}{{ item.percent }}%{% elif item.empty %}Vazia{% else %}Não informado{% endif %}</span>{% if item.percent is not None %}<progress max="100" value="{{ item.percent|unlocalize }}" {% if item.percent <= 10 %}class="low"{% endif %}>{{ item.percent }}%</progress>{% endif %}</div>

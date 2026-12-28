@@ -1,4 +1,4 @@
-"""Impressoras, servidores, portas de serviço, descoberta e modo aplicativo."""
+"""Servidores, portas de serviço, descoberta e modo aplicativo."""
 import hashlib
 import json
 import re
@@ -26,13 +26,6 @@ def store(device, **extra):
 
 
 class ParserTests(SimpleTestCase):
-    def test_printer(self):
-        data = reader.parse_printer({'pr_error': {1: bytes([0b00000100])}, 'pr_pages': {1: 150321}, 'pr_supply': {1: 'Toner Preto', 2: 'Toner Ciano', 3: 'Fusor'},
-            'pr_max': {1: 20000, 2: 100, 3: -2}, 'pr_level': {1: 9000, 2: 5, 3: -3}, 'pr_tray': {1: 'Bandeja 1'}, 'pr_tray_max': {1: 500}, 'pr_tray_level': {1: 0}})
-        self.assertEqual((data['pages'], data['errors']), (150321, ['jammed']))
-        self.assertEqual([s['percent'] for s in data['supplies']], [45, 5, None])
-        self.assertEqual(data['trays'], [{'name': 'Bandeja 1', 'percent': 0, 'empty': True}])
-
     def test_hosts_are_merged_by_mac(self):
         hosts = reader.parse_hosts([{'mac-address': '00:00:AA:01:02:03', 'address': '192.168.30.92', 'interface': 'vlan30-adm'}, {'mac-address': '00:00:00:00:00:00', 'address': '10.0.0.1'},
                                     {'address': '10.0.0.2'}, {'mac-address': '00:00:AA:01:02:09', 'address': '10.0.0.9', 'complete': 'false'}],
@@ -50,21 +43,6 @@ class ParserTests(SimpleTestCase):
 
 
 class AttentionTests(TestCase):
-    def test_low_toner_opens_after_two_reads_and_closes(self):
-        printer = asset('Xerox', kind='printer')
-        low = {'pages': 10, 'errors': [], 'supplies': [{'name': 'Toner Preto', 'percent': 8, 'empty': False}], 'trays': []}
-        store(printer, printer=low)
-        self.assertFalse(NetworkIncident.objects.exists())
-        store(printer, printer=low)
-        self.assertIn('Toner Preto em 8%', NetworkIncident.objects.get(kind='attention').detail)
-        store(printer, printer={**low, 'errors': ['jammed']})
-        self.assertIn('papel atolado', NetworkIncident.objects.get(kind='attention').detail)
-        self.client.force_login(user('consulta', 'PDU'))
-        self.assertContains(self.client.get(f'/netcontrol/devices/{printer.pk}/'), 'papel atolado')
-        store(printer, printer={**low, 'supplies': [{'name': 'Toner Preto', 'percent': 100, 'empty': False}]})
-        self.assertIsNotNone(NetworkIncident.objects.get(kind='attention').resolved_at)
-        self.assertEqual(printer.last_status, 'online')
-
     def test_service_ports(self):
         camera = asset('Câmera', kind='camera', ip='127.0.0.1', protocol='http_icmp', collection_mode='central')
         with socket.create_server(('127.0.0.1', 0)) as opened, socket.create_server(('127.0.0.1', 0)) as other:

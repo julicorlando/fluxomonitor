@@ -1,0 +1,271 @@
+"""Validação e gravação de coletas de rede. Usado pela API e pelo coletor central."""
+import hashlib
+import json
+import re
+import uuid
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from flow.services import ZONE
+
+from .availability import rebuild_hours
+from .incidents import close_incident, notify, open_incident
+from .models import DeviceLog, DeviceSample, Interface, InterfaceDaily, NetworkAsset
+
+MAX_SAMPLES = 100
+MAX_INTERFACES = 512
+FUTURE = timedelta(minutes=5)
+MAX_AGE = timedelta(days=30)
+BIG = 2 ** 63 - 1
+MAX_ERRORS = 10 ** 12
+STRIKES = 3
+LOSS_LIMIT = 20
+
+
+class SampleError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def bad(message):
+    return SampleError('invalid', message)
+
+
+def number(source, key, low, high, integer=False):
+    value = source.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int if integer else (int, float)) or not low <= value <= high:
+        raise bad(f'{key} fora do formato ou limite')
+    return value
+
+
+def text(source, key, limit, required=False):
+    value = source.get(key)
+    if value is None or value == '':
+        if required:
+            raise bad(f'{key} obrigatório')
+        return ''
+    if not isinstance(value, str):
+        raise bad(f'{key} deve ser texto')
+    # PostgreSQL rejects NUL and lone surrogates; other controls break logs.
+    value = value.encode('utf-8', 'replace').decode()
+    return re.sub(r'[\x00-\x1f\x7f]', ' ', value).strip()[:limit]
+
+
+def flag(source, key):
+    value = source.get(key)
+    if value is not None and not isinstance(value, bool):
+        raise bad(f'{key} deve ser booleano')
+    return value
+
+
+def section(source, key, kind, limit=None):
+    value = source.get(key)
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise bad(f'{key} em formato inválido')
+    if limit is not None and len(value) > limit:
+        raise bad(f'{key} excede {limit} itens')
+    if kind is list and not all(isinstance(item, dict) for item in value):
+        raise bad(f'{key} deve conter objetos')
+    return value
+
+
+def stamp(source, key):
+    value = source.get(key)
+    try:
+        parsed = parse_datetime(value) if isinstance(value, str) else None
+    except ValueError:
+        parsed = None
+    if parsed is None or timezone.is_naive(parsed):
+        raise bad(f'{key} deve ser data e hora com fuso')
+    return parsed
+
+
+def clean_sample(raw, now):
+    """Converte o JSON recebido em um dicionário com campos conhecidos."""
+    if not isinstance(raw, dict):
+        raise bad('coleta deve ser objeto')
+    try:
+        event_id = uuid.UUID(raw['event_id'])
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise bad('event_id deve ser UUID') from None
+    at = stamp(raw, 'collected_at')
+    if at > now + FUTURE:
+        raise SampleError('future', 'collected_at está no futuro')
+    if at < now - MAX_AGE:
+        raise SampleError('expired', 'collected_at excede 30 dias')
+    checks, system, dhcp = (section(raw, key, dict) for key in ('checks', 'system', 'dhcp'))
+    data = {
+        'event_id': event_id, 'collected_at': at,
+        'checks': {key: flag(checks, key) for key in ('icmp', 'web', 'management')},
+        'latency_ms': number(checks, 'latency_ms', 0, 60000),
+        'packet_loss': number(checks, 'packet_loss', 0, 100),
+        'error': text(checks, 'error', 200),
+        'system': {
+            'uptime_seconds': number(system, 'uptime_seconds', 0, BIG, True),
+            'cpu_percent': number(system, 'cpu_percent', 0, 100),
+            'memory_percent': number(system, 'memory_percent', 0, 100),
+            'temperature_c': number(system, 'temperature_c', -100, 300),
+            'voltage_v': number(system, 'voltage_v', 0, 1000),
+            'version': text(system, 'version', 60), 'model': text(system, 'model', 120),
+        },
+        'interfaces': [], 'logs': [],
+    }
+    seen = set()
+    for item in section(raw, 'interfaces', list, MAX_INTERFACES):
+        index = number(item, 'index', 1, 2147483647, True)
+        if index is None or index in seen:
+            raise bad('interfaces exigem index único')
+        seen.add(index)
+        if item.get('status') not in ('online', 'offline', 'unknown'):
+            raise bad('status da interface inválido')
+        data['interfaces'].append({
+            'index': index, 'name': text(item, 'name', 120, True), 'status': item['status'],
+            'physical': flag(item, 'physical') is not False, 'mac': text(item, 'mac', 32),
+            **{key: number(item, key, 0, BIG, True) for key in ('speed_bps', 'rx_bps', 'tx_bps')},
+            'errors': number(item, 'errors', 0, MAX_ERRORS, True) or 0, 'crc_errors': number(item, 'crc_errors', 0, MAX_ERRORS, True) or 0,
+        })
+    if dhcp:
+        data['dhcp'] = {
+            'total': number(dhcp, 'total', 0, 1000000, True), 'bound': number(dhcp, 'bound', 0, 1000000, True),
+            'critical': [{key: text(lease, key, 80) for key in ('address', 'mac', 'host', 'comment', 'status')}
+                         for lease in section(dhcp, 'critical', list, 50)]}
+    for entry in section(raw, 'logs', list, 50):
+        logged = stamp(entry, 'at')
+        if logged < now - MAX_AGE:
+            continue
+        logged = min(logged, now)
+        data['logs'].append({'at': logged, 'topics': text(entry, 'topics', 80), 'message': text(entry, 'message', 250, True)})
+    return data
+
+
+def availability_state(checks):
+    """Indisponível exige evidência: falha de credencial sozinha não derruba o SLA."""
+    if any(checks.values()):
+        return 'up'
+    if checks['icmp'] is False or (checks['web'] is False and checks['management'] is False):
+        return 'down'
+    return 'unknown'
+
+
+def digest_of(raw):
+    return hashlib.sha256(json.dumps(raw, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def record_sample(asset_id, data, digest, agent=None, now=None):
+    """Grava uma coleta validada. Retorna False quando ela já existia."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        asset = NetworkAsset.objects.select_for_update(of=('self',)).select_related('company').get(pk=asset_id)
+        at, state = data['collected_at'], availability_state(data['checks'])
+        ports = [i for i in data['interfaces'] if i['physical']]
+        totals = {key: sum(i[key] or 0 for i in ports) if any(i[key] is not None for i in ports) else None for key in ('rx_bps', 'tx_bps')}
+        totals = {key: value if value is None else min(value, BIG) for key, value in totals.items()}
+        public = {'checks': data['checks'], 'error': data['error'], 'system': data['system']}
+        if 'dhcp' in data:
+            public['dhcp'] = data['dhcp']
+        sample, created = DeviceSample.objects.get_or_create(asset=asset, event_id=data['event_id'], defaults={
+            'digest': digest, 'agent': agent, 'collected_at': at, 'received_at': now, 'state': state,
+            'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], 'data': public, **totals})
+        if not created:
+            if sample.digest != digest:
+                raise SampleError('conflict', 'event_id já existe com conteúdo diferente')
+            return False
+        latest = asset.last_checked is None or at > asset.last_checked
+        save_interfaces(asset, data['interfaces'], at, latest, now)
+        DeviceLog.objects.bulk_create([DeviceLog(asset=asset, logged_at=e['at'], topics=e['topics'], message=e['message'],
+            digest=digest_of([e['at'].isoformat(), e['topics'], e['message']])) for e in data['logs']], ignore_conflicts=True)
+        if latest:
+            update_live_state(asset, data, public, totals, state, now)
+        return True
+
+
+def save_interfaces(asset, items, at, latest, now):
+    if not items:
+        return
+    known = {i.index: i for i in asset.interfaces.all()}
+    Interface.objects.bulk_create([Interface(asset=asset, index=i['index'], name=i['name'], physical=i['physical'], last_seen=at)
+                                   for i in items if i['index'] not in known])
+    previous = {index: row.status for index, row in known.items()}
+    known = {i.index: i for i in asset.interfaces.all()}
+    day = at.astimezone(ZONE).date()
+    days = {d.interface_id: d for d in InterfaceDaily.objects.filter(interface__asset=asset, day=day)}
+    fresh, changed = [], []
+    for item in items:
+        port = known[item['index']]
+        dropped = latest and previous.get(item['index']) == 'online' and item['status'] == 'offline'
+        daily = days.get(port.pk)
+        if item['physical'] and (dropped or item['errors'] or item['crc_errors'] or item['rx_bps'] or item['tx_bps']):
+            (changed if daily else fresh).append(daily := daily or InterfaceDaily(interface=port, day=day))
+            for key, peak in (('rx_bps', 'rx_peak'), ('tx_bps', 'tx_peak')):
+                if item[key] is not None:
+                    setattr(daily, peak, max(item[key], getattr(daily, peak) or 0))
+            daily.errors += item['errors']
+            daily.crc_errors += item['crc_errors']
+            daily.drops += dropped
+        if not latest:
+            continue
+        if previous.get(item['index']) != item['status']:
+            port.changed_at = at
+        for key in ('name', 'status', 'speed_bps', 'mac', 'physical', 'rx_bps', 'tx_bps'):
+            setattr(port, key, item[key])
+        port.last_seen = at
+        if port.critical and item['status'] == 'offline':
+            reason = f'{asset.name} ({asset.ip}): porta {port.name} sem link.'
+            open_incident(asset, 'port_down', at, reason, port)
+            notify(asset, 'port_down', at, now, reason, port)
+        elif item['status'] == 'online':
+            close_incident(asset, 'port_down', at, port)
+    InterfaceDaily.objects.bulk_create(fresh)
+    InterfaceDaily.objects.bulk_update(changed, ['rx_peak', 'tx_peak', 'errors', 'crc_errors', 'drops'])
+    if latest:
+        reported = {i['index'] for i in items}
+        Interface.objects.bulk_update([p for p in known.values() if p.index in reported],
+            ['name', 'status', 'speed_bps', 'mac', 'physical', 'rx_bps', 'tx_bps', 'changed_at', 'last_seen'])
+        # Ports no longer reported must not keep showing an old "online".
+        asset.interfaces.exclude(index__in=reported).exclude(status='unknown').update(status='unknown', rx_bps=None, tx_bps=None)
+
+
+def update_live_state(asset, data, public, totals, state, now):
+    at = data['collected_at']
+    asset.last_checked = at
+    asset.last_error = data['error']
+    asset.last_status = {'up': 'degraded' if data['checks']['management'] is False else 'online',
+                         'down': 'offline', 'unknown': 'error'}[state]
+    asset.snapshot = {**public, 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
+    close_incident(asset, 'no_data', at)
+    if state == 'down':
+        asset.failure_streak += 1
+        incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}) não respondeu às verificações de rede.')
+        # One failed round is recorded; a message waits for the confirmation.
+        if asset.failure_streak >= 2:
+            notify(asset, 'offline', at, now, f'{incident.detail} Sem resposta desde {incident.opened_at.astimezone(ZONE):%d/%m/%Y %H:%M} (Brasília).')
+    elif state == 'up':
+        asset.failure_streak = 0
+        close_incident(asset, 'offline', at)
+        slow = bool(asset.latency_alert_ms and (data['latency_ms'] or 0) >= asset.latency_alert_ms)
+        lossy = (data['packet_loss'] or 0) >= LOSS_LIMIT and data['checks']['icmp'] is not False
+        if slow or lossy:
+            asset.quality_streak += 1
+            if asset.quality_streak >= STRIKES:
+                reason = f'{asset.name} ({asset.ip}): latência {data["latency_ms"] or 0:.0f} ms e perda {data["packet_loss"] or 0:.0f}% em {STRIKES} coletas seguidas.'
+                open_incident(asset, 'quality', at, reason)
+                notify(asset, 'quality', at, now, reason)
+        else:
+            asset.quality_streak = 0
+            close_incident(asset, 'quality', at)
+    asset.save(update_fields=['last_checked', 'last_error', 'last_status', 'snapshot', 'failure_streak', 'quality_streak'])
+
+
+def finish_batch(stamps, now=None):
+    """Consolida uma vez por lote; `stamps` é {asset_id: [collected_at, ...]}."""
+    for asset_id in sorted(stamps):
+        with transaction.atomic():
+            rebuild_hours(NetworkAsset.objects.select_for_update().get(pk=asset_id), stamps[asset_id], now)

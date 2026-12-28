@@ -9,3 +9,4 @@ qrcode>=8,<9
 requests>=2.32,<3
 pysnmp>=7.1,<8
 openpyxl>=3.1,<4
+cryptography>=44,<52

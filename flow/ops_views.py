@@ -57,6 +57,9 @@ def alerts(request):
     context=alert_context(request)
     if not isinstance(context,dict):return context
     if request.method=='POST' and not request.user.is_superuser:return HttpResponse('Sem permissão',status=403)
+    from netcontrol.access import visible_assets
+    from netcontrol.models import NetworkIncident
+    context['network_incidents']=NetworkIncident.objects.filter(asset__in=visible_assets(request.user)).select_related('asset__company','interface')[:50]
     response=render(request,'alerts.html',{'alerts':DeviceAlert.objects.select_related('camera').order_by('-opened_at')[:200],**context})
     response['Cache-Control']='private, no-store';return response
 @login_required

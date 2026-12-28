@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Agentes coletores · GesTi{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / coleta local</span><h1>Agentes coletores</h1><p>Cada agente roda em um computador da rede dos equipamentos e envia as coletas por HTTPS.</p></div></header>
+{% if token %}<article><h2>Copie o token agora</h2><p>Ele não será exibido novamente. Cole em <code>GESTI_TOKEN</code> no arquivo <code>config.env</code> do agente.</p><pre>{{ token }}</pre></article>{% endif %}
+<div class="two-columns"><form class="box" method="post"><h2>Novo agente</h2>{% csrf_token %}{{ form.as_p }}<button>Criar agente e gerar token</button></form>
+<section>{% for a in agents %}<article><div class="section-head"><h2>{{ a.name }}</h2><span class="pill {% if a.api_key.enabled %}good{% endif %}">{% if a.api_key.enabled %}Token ativo{% else %}Revogado{% endif %}</span></div>
+<p>{% for c in a.companies.all %}{{ c.code }}{% if not forloop.last %}, {% endif %}{% endfor %}<br>Envia coletas: {{ a.can_ingest|yesno:'sim,não' }} · Recebe credenciais: {{ a.deliver_credentials|yesno:'sim,não' }} · Consulta: {{ a.can_read|yesno:'sim,não' }}</p>
+<small>{% if a.last_seen %}Último contato: {{ a.last_seen }}{% if a.hostname %} · {{ a.hostname }}{% endif %}{% if a.version %} · versão {{ a.version }}{% endif %} · {{ a.queue_depth }} na fila{% else %}Ainda sem contato{% endif %}</small>
+{% if a.api_key.enabled %}<form method="post" data-confirm="Revogar o token deste agente? A coleta dele será interrompida." style="margin-top:14px">{% csrf_token %}<button class="danger small" name="revoke" value="{{ a.pk|stringformat:'d' }}">Revogar token</button></form>{% endif %}</article>
+{% empty %}<div class="empty-state panel"><strong>Nenhum agente cadastrado</strong>Crie um agente para receber dados da rede 192.168.0.x.</div>{% endfor %}</section></div>
+{% endblock %}

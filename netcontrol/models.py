@@ -1,4 +1,12 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Q
+from django.utils import timezone
+
+from . import crypto
 
 class Site(models.Model):
     name = models.CharField(max_length=120, unique=True)
@@ -7,10 +15,18 @@ class Site(models.Model):
 
 class NetworkAsset(models.Model):
     KINDS = [('router','Roteador/MikroTik'),('switch','Switch'),('ap','Access Point'),('camera','Câmera IP'),('printer','Impressora'),('nvr','NVR'),('server','Servidor'),('other','Outro')]
-    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7')]
+    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7'),('ros_api','RouterOS API (8728/8729)'),('snmpv3','SNMP v3'),('http_icmp','HTTP / ICMP')]
+    MODES = [('central','Servidor GesTi (exige rota até o equipamento)'),('agent','Agente coletor local')]
+    CRITICALITIES = [('critical','Crítica'),('high','Alta'),('normal','Normal'),('low','Baixa')]
+    SNMP_AUTH = [('','Sem autenticação'),('MD5','MD5'),('SHA','SHA-1'),('SHA256','SHA-256'),('SHA512','SHA-512')]
+    SNMP_PRIV = [('','Sem criptografia'),('DES','DES'),('AES','AES-128'),('AES256','AES-256')]
+    CENTRAL_PROTOCOLS = ('snmp','routeros')
+    DEFAULT_PORTS = {'snmp':161,'snmpv3':161,'ros_api':8728,'routeros':443}
+    SECRET_FIELDS = {'snmp':('community',),'snmpv3':('auth_key','priv_key'),'ros_api':('password',),'routeros':('password',)}
     name = models.CharField(max_length=120)
     kind = models.CharField(max_length=12, choices=KINDS, default='other')
-    site = models.ForeignKey(Site, on_delete=models.PROTECT, related_name='assets')
+    site = models.ForeignKey(Site, on_delete=models.PROTECT, related_name='assets', null=True, blank=True)
+    company = models.ForeignKey('helpdesk.Company', on_delete=models.PROTECT, related_name='network_assets', null=True, blank=True)
     ip = models.GenericIPAddressField(null=True, blank=True)
     mac = models.CharField(max_length=17, blank=True)
     manufacturer = models.CharField(max_length=100, blank=True)
@@ -18,7 +34,24 @@ class NetworkAsset(models.Model):
     location = models.CharField(max_length=180, blank=True)
     patrimony = models.CharField(max_length=100, blank=True)
     protocol = models.CharField(max_length=10, choices=PROTOCOLS, default='none')
-    # Secrets are environment variables, never database plaintext.
+    collection_mode = models.CharField(max_length=10, choices=MODES, default='central')
+    port = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(65535)])
+    web_port = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(65535)])
+    web_https = models.BooleanField(default=False)
+    criticality = models.CharField(max_length=10, choices=CRITICALITIES, default='normal')
+    expected_interval = models.PositiveIntegerField(default=60, validators=[MinValueValidator(30), MaxValueValidator(3600)])
+    latency_alert_ms = models.PositiveIntegerField(default=100, validators=[MaxValueValidator(60000)])
+    sla_target = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('99.50'), validators=[MinValueValidator(0), MaxValueValidator(100)])
+    snmp_auth = models.CharField(max_length=10, choices=SNMP_AUTH, blank=True)
+    snmp_priv = models.CharField(max_length=10, choices=SNMP_PRIV, blank=True)
+    # Ciphertext only (netcontrol.crypto). Never rendered, logged or audited.
+    secret_ciphertext = models.TextField(blank=True, editable=False)
+    secret_updated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # Latest accepted sample, so that the live panel never scans the history.
+    snapshot = models.JSONField(default=dict, blank=True, editable=False)
+    failure_streak = models.PositiveIntegerField(default=0, editable=False)
+    quality_streak = models.PositiveIntegerField(default=0, editable=False)
+    # Legacy central collector: name of an environment variable, not the secret itself.
     credential_env = models.CharField(max_length=100, blank=True, help_text='Nome da variável de ambiente com community SNMP ou senha RouterOS')
     username = models.CharField(max_length=80, blank=True)
     verify_tls = models.BooleanField(default=True)
@@ -30,6 +63,38 @@ class NetworkAsset(models.Model):
     class Meta:
         ordering = ['site__name','name']
 
+    @property
+    def tolerance(self):
+        """Mesmo critério dos contadores: três intervalos, mínimo de 180 s.
+
+        O coletor central roda a cada 120 s para todos, por isso a folga maior.
+        """
+        return timedelta(seconds=max(360 if self.collection_mode == 'central' else 180, self.expected_interval * 3))
+
+    @property
+    def effective_port(self):
+        return self.port or self.DEFAULT_PORTS.get(self.protocol)
+
+    @property
+    def has_secret(self):
+        return bool(self.secret_ciphertext)
+
+    def set_credentials(self, values):
+        self.secret_ciphertext = crypto.encrypt(values)
+        self.secret_updated_at = timezone.now()
+
+    def get_credentials(self):
+        return crypto.decrypt(self.secret_ciphertext)
+
+    def live_status(self, now=None):
+        if not self.enabled or self.protocol == 'none':
+            return 'disabled'
+        if not self.last_checked:
+            return 'unknown'
+        if (now or timezone.now()) - self.last_checked > self.tolerance:
+            return 'stale'
+        return self.last_status
+
 class Interface(models.Model):
     asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='interfaces')
     index = models.PositiveIntegerField()
@@ -39,6 +104,11 @@ class Interface(models.Model):
     mac = models.CharField(max_length=32, blank=True)
     vlan = models.CharField(max_length=120, blank=True)
     last_seen = models.DateTimeField(auto_now=True)
+    physical = models.BooleanField(default=True)
+    critical = models.BooleanField(default=False)
+    rx_bps = models.BigIntegerField(null=True, blank=True)
+    tx_bps = models.BigIntegerField(null=True, blank=True)
+    changed_at = models.DateTimeField(null=True, blank=True)
     class Meta:
         constraints = [models.UniqueConstraint(fields=['asset','index'], name='netcontrol_unique_asset_interface')]
     def __str__(self): return f'{self.asset}: {self.name}'
@@ -58,3 +128,114 @@ class PollHistory(models.Model):
     detail = models.CharField(max_length=240, blank=True)
     class Meta:
         ordering = ['-created_at']
+
+
+class CollectorAgent(models.Model):
+    """Escopo NetControl de uma ApiKey existente.
+
+    A ApiKey continua responsável por digest e revogação. O escopo fica aqui para
+    que o token do agente não acesse as contagens de fluxo, e vice-versa.
+    """
+    name = models.CharField(max_length=100, unique=True)
+    api_key = models.OneToOneField('flow.ApiKey', on_delete=models.CASCADE, related_name='netcontrol_agent')
+    companies = models.ManyToManyField('helpdesk.Company', related_name='collector_agents')
+    can_ingest = models.BooleanField(default=True)
+    can_read = models.BooleanField(default=False)
+    deliver_credentials = models.BooleanField(default=False)
+    credentials_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(null=True, blank=True)
+    version = models.CharField(max_length=30, blank=True)
+    hostname = models.CharField(max_length=100, blank=True)
+    queue_depth = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self): return self.name
+
+
+class DeviceSample(models.Model):
+    """Uma coleta. Base do SLA; removida após a retenção (os consolidados ficam)."""
+    asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='samples')
+    agent = models.ForeignKey(CollectorAgent, null=True, blank=True, on_delete=models.SET_NULL)
+    event_id = models.UUIDField()
+    digest = models.CharField(max_length=64)
+    collected_at = models.DateTimeField()
+    received_at = models.DateTimeField(default=timezone.now)
+    state = models.CharField(max_length=8, choices=[('up','Disponível'),('down','Indisponível'),('unknown','Não conclusivo')])
+    latency_ms = models.FloatField(null=True, blank=True)
+    packet_loss = models.FloatField(null=True, blank=True)
+    rx_bps = models.BigIntegerField(null=True, blank=True)
+    tx_bps = models.BigIntegerField(null=True, blank=True)
+    data = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['asset','event_id'], name='netcontrol_unique_sample')]
+        indexes = [models.Index(fields=['asset','collected_at'], name='netcontrol_sample_time'),
+                   models.Index(fields=['collected_at'], name='netcontrol_sample_retention')]
+
+
+class HourlyStat(models.Model):
+    asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='hours')
+    hour = models.DateTimeField()
+    up_seconds = models.FloatField(default=0)
+    down_seconds = models.FloatField(default=0)
+    samples = models.PositiveIntegerField(default=0)
+    latency_sum = models.FloatField(default=0)
+    latency_count = models.PositiveIntegerField(default=0)
+    latency_max = models.FloatField(null=True, blank=True)
+    loss_sum = models.FloatField(default=0)
+    loss_count = models.PositiveIntegerField(default=0)
+    rx_peak = models.BigIntegerField(null=True, blank=True)
+    tx_peak = models.BigIntegerField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['asset','hour'], name='netcontrol_unique_hour')]
+
+
+class InterfaceDaily(models.Model):
+    interface = models.ForeignKey(Interface, on_delete=models.CASCADE, related_name='days')
+    day = models.DateField(db_index=True)
+    rx_peak = models.BigIntegerField(null=True, blank=True)
+    tx_peak = models.BigIntegerField(null=True, blank=True)
+    errors = models.BigIntegerField(default=0)
+    crc_errors = models.BigIntegerField(default=0)
+    drops = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['interface','day'], name='netcontrol_unique_interface_day')]
+
+
+class NetworkIncident(models.Model):
+    KINDS = [('offline','Equipamento indisponível'),('port_down','Queda de link'),
+             ('quality','Latência ou perda elevada'),('no_data','Sem dados da coleta')]
+    asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='incidents')
+    interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.CASCADE, related_name='incidents')
+    kind = models.CharField(max_length=10, choices=KINDS)
+    opened_at = models.DateTimeField(db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    detail = models.CharField(max_length=250, blank=True)
+
+    class Meta:
+        ordering = ['-opened_at','-id']
+        constraints = [
+            models.UniqueConstraint(fields=['asset','kind'], condition=Q(resolved_at__isnull=True, interface__isnull=True), name='netcontrol_one_open_asset'),
+            models.UniqueConstraint(fields=['interface','kind'], condition=Q(resolved_at__isnull=True, interface__isnull=False), name='netcontrol_one_open_port'),
+        ]
+
+    @property
+    def seconds(self):
+        return max(0, ((self.resolved_at or timezone.now()) - self.opened_at).total_seconds())
+
+
+class DeviceLog(models.Model):
+    asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='logs')
+    digest = models.CharField(max_length=64)
+    logged_at = models.DateTimeField()
+    topics = models.CharField(max_length=80, blank=True)
+    message = models.CharField(max_length=250)
+
+    class Meta:
+        ordering = ['-logged_at','-id']
+        constraints = [models.UniqueConstraint(fields=['asset','digest'], name='netcontrol_unique_log')]

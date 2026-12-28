@@ -41,6 +41,8 @@ def tap(pattern, seconds=60):
     adb('shell', 'input', 'tap', str(x), str(y))
 
 
+adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1')  # The emulator's own launcher may stall.
+adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS')
 adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS')
 adb('shell', 'am', 'start', '-n', f'{PACKAGE}/br.com.shoppingcarpina.gestirede.MainActivity')
 tap('resource-id="id_username"', 120)

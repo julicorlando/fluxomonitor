@@ -30,7 +30,7 @@ def tokens(request):
             token=secrets.token_urlsafe(32)
             ApiKey.objects.create(**form.cleaned_data,digest=hashlib.sha256(token.encode()).hexdigest())
             form=TokenForm()
-    response=render(request,'tokens.html',{'form':form,'token':token,'keys':ApiKey.objects.select_related('camera')})
+    response=render(request,'tokens.html',{'form':form,'token':token,'keys':ApiKey.objects.select_related('camera','netcontrol_agent')})
     response['Cache-Control']='no-store';return response
 @login_required
 @user_passes_test(lambda u:u.is_staff)

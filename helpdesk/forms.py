@@ -47,7 +47,7 @@ class UpdateForm(forms.Form):
 
 
 class GrantForm(forms.Form):
-    user = forms.ModelChoiceField(label='Operador do GesTi', queryset=get_user_model().objects.filter(is_active=True, is_staff=True, is_superuser=False).order_by('username'))
+    user = forms.ModelChoiceField(label='Operador ou consulta do GesTi', help_text='O perfil consulta recebe somente leitura dos equipamentos de rede; os chamados continuam restritos a operadores.', queryset=get_user_model().objects.filter(is_active=True, is_superuser=False).order_by('username'))
     companies = forms.ModelMultipleChoiceField(label='Empresas permitidas', queryset=Company.objects.all(), required=False,
                                                widget=forms.CheckboxSelectMultiple)
 

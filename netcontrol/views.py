@@ -1,41 +1,146 @@
-from django.contrib.admin.views.decorators import staff_member_required
-from django.shortcuts import render, redirect
-from django.contrib import messages
-from django.http import JsonResponse
-from .models import NetworkAsset, NetworkLink, Site
-from .forms import NetworkAssetForm
+import hashlib
+import secrets
 
-@staff_member_required
-def asset_create(request):
-    form = NetworkAssetForm(request.POST or None)
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.db import transaction
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_POST
+
+from flow.models import ApiKey
+
+from . import access
+from .audit import record
+from .forms import AgentForm, NetworkAssetForm
+from .models import CollectorAgent, NetworkLink
+from .status import STATUS_LABELS
+
+editor = user_passes_test(access.can_edit)
+administrator = user_passes_test(lambda u: u.is_active and u.is_superuser)
+
+
+@login_required
+def dashboard(request):
+    assets = access.visible_assets(request.user)
+    return render(request, 'netcontrol/dashboard.html', {
+        'companies': access.companies(request.user), 'has_assets': assets.exists(), 'can_edit': access.can_edit(request.user),
+        'unassigned': assets.filter(company__isnull=True).count() if request.user.is_superuser else 0})
+
+
+@login_required
+@never_cache
+def topology_json(request):
+    assets = access.visible_assets(request.user)
+    if request.GET.get('company'):
+        assets = assets.filter(company__code=request.GET['company'])
+    now = timezone.now()
+    nodes = [{'id': a.pk, 'name': a.name, 'kind': a.kind, 'ip': a.ip, 'last_status': a.live_status(now),
+              'location': a.location, 'site_id': a.site_id} for a in assets]
+    ids = [n['id'] for n in nodes]
+    links = list(NetworkLink.objects.filter(source_id__in=ids, target_id__in=ids)
+                 .values('source_id', 'target_id', 'evidence', 'source_interface__name'))
+    return JsonResponse({'nodes': nodes, 'links': links})
+
+
+@login_required
+@editor
+def devices(request):
+    items = access.visible_assets(request.user).order_by('company__code', 'name')
+    company = request.GET.get('company', '')
+    if company:
+        items = items.filter(company__code=company)
+    now = timezone.now()
+    rows = [{'asset': a, 'status': a.live_status(now), 'label': STATUS_LABELS.get(a.live_status(now), a.last_status)} for a in items]
+    return render(request, 'netcontrol/devices.html', {'rows': rows, 'companies': access.companies(request.user), 'company': company})
+
+
+@sensitive_post_parameters('password', 'community', 'auth_key', 'priv_key')
+@login_required
+@editor
+@never_cache
+def device_form(request, pk=None):
+    asset = get_object_or_404(access.visible_assets(request.user), pk=pk) if pk else None
+    form = NetworkAssetForm(request.POST or None, instance=asset, user=request.user)
     if request.method == 'POST' and form.is_valid():
         asset = form.save()
-        messages.success(request, f'Equipamento “{asset.name}” cadastrado. Configure o segredo no ambiente do servidor antes de habilitar a coleta.')
-        return redirect('netcontrol-dashboard')
-    return render(request, 'netcontrol/asset_form.html', {'form': form})
+        messages.success(request, f'Equipamento “{asset.name}” salvo.')
+        return redirect('netcontrol-device', asset.pk)
+    groups = [
+        ('Identificação', 'Como o equipamento aparece no painel e nos relatórios.',
+         ('name', 'kind', 'company', 'location', 'criticality', 'site', 'manufacturer', 'model', 'patrimony', 'mac')),
+        ('Rede e coleta', 'As consultas são somente leitura.',
+         ('ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'expected_interval', 'latency_alert_ms', 'sla_target', 'enabled')),
+        ('Credencial de leitura', 'Guardada de forma cifrada. Depois de salva, não é exibida novamente.',
+         ('username', 'verify_tls', 'snmp_auth', 'snmp_priv', 'password', 'community', 'auth_key', 'priv_key', 'credential_env', 'clear_secret')),
+    ]
+    sections = [{'title': title, 'help': text, 'credential': 'password' in names, 'fields': [form[n] for n in names if n in form.fields
+                 and not (n == 'clear_secret' and not (asset and asset.has_secret))]} for title, text, names in groups]
+    return render(request, 'netcontrol/device_form.html', {'form': form, 'sections': sections, 'asset': asset},
+                  status=400 if form.errors else 200)
 
-@staff_member_required
-def dashboard(request):
-    sites = Site.objects.all()
-    assets = NetworkAsset.objects.select_related('site').all()
-    selected = request.GET.get('site','')
-    if selected.isdecimal():
-        assets = assets.filter(site_id=int(selected))
-    ids = list(assets.values_list('pk',flat=True))
-    links = NetworkLink.objects.filter(source_id__in=ids,target_id__in=ids).select_related('source','target','source_interface')
-    return render(request,'netcontrol/dashboard.html',{
-        'sites':sites,'assets':assets,'links':links,'selected':selected,
-        'total':len(ids),
-        'online':assets.filter(last_status='online').count(),
-        'unknown':assets.filter(last_status='unknown').count(),
-    })
 
-@staff_member_required
-def topology_json(request):
-    assets = NetworkAsset.objects.all()
-    selected = request.GET.get('site','')
-    if selected.isdecimal(): assets=assets.filter(site_id=int(selected))
-    nodes=list(assets.values('id','name','kind','ip','last_status','location','site_id'))
-    ids=[n['id'] for n in nodes]
-    links=list(NetworkLink.objects.filter(source_id__in=ids,target_id__in=ids).values('source_id','target_id','evidence','source_interface__name'))
-    return JsonResponse({'nodes':nodes,'links':links})
+def legacy_create(request):
+    return redirect('netcontrol-asset-create')
+
+
+@login_required
+@never_cache
+def device_detail(request, pk):
+    asset = get_object_or_404(access.visible_assets(request.user), pk=pk)
+    status = asset.live_status()
+    return render(request, 'netcontrol/device_detail.html', {
+        'asset': asset, 'status': status, 'status_label': STATUS_LABELS.get(status, status), 'can_edit': access.can_edit(request.user),
+        'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot,
+        'ports': asset.interfaces.order_by('-physical', 'index'), 'logs': asset.logs.all()[:50],
+        'incidents': asset.incidents.select_related('interface')[:30]})
+
+
+@login_required
+@editor
+@require_POST
+def critical_ports(request, pk):
+    asset = get_object_or_404(access.visible_assets(request.user), pk=pk)
+    chosen = {int(v) for v in request.POST.getlist('critical') if v.isascii() and v.isdigit()}
+    with transaction.atomic():
+        ports = list(asset.interfaces.select_for_update())
+        changed = [p for p in ports if p.critical != (p.pk in chosen)]
+        for port in changed:
+            port.critical = not port.critical
+            port.save(update_fields=['critical'])
+        if changed:
+            record('netcontrol_critical_ports', asset, {'criticas': [p.name for p in ports if p.critical]}, request.user.get_username())
+    messages.success(request, 'Portas críticas atualizadas.')
+    return redirect('netcontrol-device', asset.pk)
+
+
+@login_required
+@administrator
+@never_cache
+def agents(request):
+    token = None
+    form = AgentForm(request.POST if request.method == 'POST' and 'revoke' not in request.POST else None)
+    if request.method == 'POST' and 'revoke' in request.POST:
+        raw = request.POST['revoke']
+        agent = get_object_or_404(CollectorAgent.objects.select_related('api_key'), pk=raw if raw.isascii() and raw.isdigit() else 0)
+        agent.api_key.enabled = False
+        agent.api_key.save(update_fields=['enabled'])
+        messages.success(request, f'Token do agente “{agent.name}” revogado.')
+        return redirect('netcontrol-agents')
+    if request.method == 'POST' and form.is_valid():
+        token = secrets.token_urlsafe(32)
+        with transaction.atomic():
+            # No flow scopes: this key only works in the NetControl API.
+            agent = form.save(commit=False)
+            agent.api_key = ApiKey.objects.create(name=f'netcontrol: {agent.name}'[:100], can_read=False, can_ingest=False,
+                                                  digest=hashlib.sha256(token.encode()).hexdigest())
+            agent.save()
+            form.save_m2m()
+            record('netcontrol_agent_create', agent, {'nome': agent.name, 'empresas': [c.code for c in agent.companies.all()],
+                   'enviar': agent.can_ingest, 'consultar': agent.can_read, 'credenciais': agent.deliver_credentials}, request.user.get_username())
+        form = AgentForm()
+    return render(request, 'netcontrol/agents.html', {
+        'form': form, 'token': token, 'agents': CollectorAgent.objects.select_related('api_key').prefetch_related('companies')})

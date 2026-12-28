@@ -2,3 +2,11 @@
 *.sqlite3
 __pycache__/
 staticfiles/
+agent_netcontrol/config.env
+agent_netcontrol/*.log*
+agent_netcontrol/*.lock
+agent_netcontrol/*.sqlite3-*
+agent_netcontrol/build/
+agent_netcontrol/dist/
+agent_netcontrol/*.spec
+agent_netcontrol/.venv/

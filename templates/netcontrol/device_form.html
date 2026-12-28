@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}{% if asset %}Editar equipamento{% else %}Adicionar equipamento{% endif %} · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>{% if asset %}Editar {{ asset.name }}{% else %}Adicionar equipamento{% endif %}</h1></div><a class="button secondary small" href="{% url 'netcontrol-devices' %}">Voltar aos equipamentos</a></header>
+{% if form.errors %}<p class="notice danger" role="alert">Revise os campos indicados. Por segurança, senhas digitadas não são mantidas na página.</p>{% endif %}
+<form method="post" novalidate>{% csrf_token %}{{ form.non_field_errors }}
+{% for section in sections %}<section class="panel"{% if section.credential %} id="credential-section"{% endif %}><h2>{{ section.title }}</h2><p>{{ section.help }}{% if section.credential and asset.has_secret %} <strong>Há uma credencial salva.</strong> Deixe a senha em branco para mantê-la.{% endif %}</p><div class="net-form">
+{% for field in section.fields %}<div data-field="{{ field.name }}" {% if field.field.widget.input_type == 'checkbox' %}class="check"{% endif %}>{% if field.field.widget.input_type == 'checkbox' %}<label for="{{ field.id_for_label }}">{{ field }} {{ field.label }}</label>{% else %}{{ field.label_tag }}{{ field }}{% endif %}{% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}{{ field.errors }}</div>{% endfor %}
+</div></section>{% endfor %}
+<div class="button-row"><button>Salvar equipamento</button><a class="button secondary" href="{% url 'netcontrol-devices' %}">Cancelar</a></div></form>
+{% endblock %}
+{% block scripts %}<script>
+(()=>{const get=n=>document.getElementById('id_'+n),protocol=get('protocol'),mode=get('collection_mode');
+const uses={username:['ros_api','routeros','snmpv3'],password:['ros_api','routeros'],verify_tls:['ros_api','routeros'],community:['snmp'],snmp_auth:['snmpv3'],snmp_priv:['snmpv3'],auth_key:['snmpv3'],priv_key:['snmpv3'],port:['ros_api','routeros','snmp','snmpv3']};
+function sync(){for(const [name,list] of Object.entries(uses)){const box=document.querySelector(`[data-field="${name}"]`);if(box)box.hidden=!list.includes(protocol.value)||(name==='auth_key'&&!get('snmp_auth').value)||(name==='priv_key'&&!get('snmp_priv').value);}
+const env=document.querySelector('[data-field="credential_env"]');if(env)env.hidden=mode.value!=='central';
+document.getElementById('credential-section').hidden=['none','http_icmp'].includes(protocol.value);}
+[protocol,mode,get('snmp_auth'),get('snmp_priv')].forEach(e=>e.addEventListener('change',sync));sync();})();
+</script>{% endblock %}

@@ -301,3 +301,7 @@ Aceite do gateway exige ID de mensagem e não comprova entrega no celular. Resul
 A configuração por empresa inclui gestor, ativação, dia e horário em Brasília. O resumo da semana anterior (segunda a domingo) mostra aberturas, resoluções, reaberturas, satisfação das respostas recebidas na semana e resoluções por autor (até oito). O SLA se refere à coorte de chamados abertos naquela semana, na posição da geração, e o total em aberto também é identificado como fotografia daquele momento. O texto inclui data/hora da geração, diferenciando tempo do evento e tempo do envio. O conteúdo e os indicadores ficam gravados no histórico, inclusive se o destinatário não estiver pronto.
 
 Há um resumo por empresa/semana, com chave única. O agendador recupera um horário perdido dentro da semana atual; resumos pendentes de semanas anteriores são encerrados para evitar uma rajada de envios antigos após uma longa indisponibilidade. O relatório semanal começa desativado até o superadmin escolher gestor com WhatsApp vinculado e horário. Testes não disparam mensagens reais nem criam equipamentos, procedimentos ou chamados fictícios em produção.
+
+## Rede e periféricos (NetControl)
+
+`/netcontrol/` acompanha MikroTik e switches gerenciáveis por empresa, com painel ao vivo, incidentes, disponibilidade, CSV e impressão. A coleta em redes sem rota até o servidor é feita pelo agente local. Funcionamento e permissões: [`netcontrol/README.md`](netcontrol/README.md). Instalação do agente e geração do `.exe`: [`agent_netcontrol/README.md`](agent_netcontrol/README.md).

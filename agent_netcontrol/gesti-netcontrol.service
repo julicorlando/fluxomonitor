@@ -1,0 +1,17 @@
+[Unit]
+Description=GesTi NetControl - agente coletor local
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gesti-agent
+WorkingDirectory=/opt/gesti-agent
+ExecStart=/opt/gesti-agent/.venv/bin/python agent_netcontrol.py
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ReadWritePaths=/opt/gesti-agent
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

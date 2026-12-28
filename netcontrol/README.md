@@ -1,17 +1,49 @@
-# NetControl no FluxoMonitor
+# NetControl · Rede e periféricos
 
-Módulo isolado de inventário e topologia. Cadastro pelo Django Admin, painel em /netcontrol/, API autenticada em /netcontrol/topology.json.
+Monitoramento somente leitura de MikroTik e switches gerenciáveis: `/netcontrol/` (painel), `/netcontrol/devices/`, `/netcontrol/reports/` e `/netcontrol/agents/`.
 
-1. Configurar variável SECRET_KEY e banco de dados normalmente.
-2. Executar `python manage.py migrate`.
-3. Entrar no painel com usuário staff e cadastrar Unidade, Equipamentos e Links.
-4. RouterOS v7: configurar serviço REST HTTPS com certificado válido, usuário de leitura, IP e nome da variável de ambiente da senha em cada ativo.
-5. Switch SNMP v2c: usar comunidade de leitura somente, limitar a origem à rede do coletor e configurar IP, protocolo `snmp` e referência da variável de comunidade.
-6. Definir a variável referenciada no Coolify e mapeá-la no serviço `netcontrol_collector` do Compose.
-7. O serviço `netcontrol_collector` executa `python manage.py poll_network` a cada 120 segundos.
+## Quem coleta
 
-Não altera dispositivos: RouterOS usa apenas HTTP GET; SNMP usa somente GET/WALK e aceita apenas IP privado. A coleta SNMP grava nome, estado, velocidade e MAC das interfaces IF-MIB; não coleta ainda VLAN, PoE, tráfego ou LLDP. O mapa de links continua exigindo cadastro ou evidência externa. Status "error" significa falha de consulta, não necessariamente offline. Nunca exponha o endpoint REST à internet pública; mantenha acesso por rede de gerenciamento ou VPN. A conta precisa de permissões mínimas para consultar interfaces.
+- **Agente coletor local** (`agent_netcontrol/`): para redes sem rota a partir do servidor. Suporta RouterOS API, SNMP v2c/v3 e HTTP/ICMP.
+- **Servidor** (`netcontrol_collector` no Compose): mantido para equipamentos já cadastrados e com rota. Suporta SNMP v2c e RouterOS REST v7, a cada 120 s. O mesmo serviço detecta agentes parados e aplica a retenção.
 
-## Coolify (Docker Compose)
+Equipamentos anteriores a esta versão continuam no modo servidor e sem empresa. Até um administrador definir a empresa, só administradores os veem.
 
-A branch `main` usa compose.yaml. O serviço `netcontrol_collector` consulta RouterOS v7 e SNMP v2c a cada 120 segundos. `CRED_SG2` é encaminhada somente ao coletor para o switch atualmente cadastrado. Para cada novo segredo, mapeie sua variável somente no serviço do coletor. Use uma comunidade SNMP somente leitura e restrinja a ACL do switch ao IP/rede do coletor. O comando de migrações já consta em `entrypoint.sh`; esta implementação não altera o schema do banco.
+## Permissões
+
+| Perfil | Acesso |
+|---|---|
+| Consulta | Vê painel, detalhes e relatórios das empresas liberadas |
+| Operador | O mesmo, e cadastra ou edita equipamentos dessas empresas |
+| Administrador | Todas as empresas, agentes, tokens e Django Admin |
+
+As empresas são liberadas em **Suporte > Configuração e acessos**, também para o perfil consulta.
+
+## Credenciais
+
+Cifradas com Fernet e chave derivada de `SECRET_KEY` por HKDF. Não aparecem em telas, auditoria ou logs. Mudar IP, porta ou protocolo exige digitar a credencial novamente. **Trocar `SECRET_KEY` torna as credenciais ilegíveis**; será preciso cadastrá-las outra vez.
+
+O agente só as recebe se o administrador permitir, e apenas por HTTPS. Quem tiver esse token consegue lê-las: use contas somente leitura e revogue o token se o computador for perdido.
+
+Variáveis de ambiente continuam aceitas no modo servidor, somente com os prefixos `NETCONTROL_` e `CRED_`.
+
+## Disponibilidade
+
+Disponibilidade = tempo respondendo ÷ tempo com coleta. Um equipamento está disponível se responder a ping, página de gerência ou API/SNMP. Cada coleta vale até a próxima, com limite de três intervalos (mínimo de 180 s; 360 s no modo servidor). O tempo sem coleta aparece como cobertura e não entra na conta.
+
+Falha apenas de credencial aparece como “Online · coleta falhou” e não conta como queda.
+
+## Alertas
+
+Incidentes entram em `/alerts/` e `/audit/`. Se os avisos por WhatsApp estiverem ativos em `/alerts/`, também geram mensagem:
+
+- equipamento indisponível, após a segunda coleta seguida sem resposta;
+- queda de link em porta marcada como crítica;
+- latência acima do limite ou perda de 20% ou mais, em três coletas seguidas;
+- agente sem contato há mais de 5 minutos.
+
+Quedas repostas pela fila do agente entram no histórico sem gerar mensagem atrasada.
+
+## Retenção
+
+Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por hora e por dia, usados nos relatórios, não são removidos.

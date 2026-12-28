@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static %}
 {% block title %}{% if asset %}Editar equipamento{% else %}Adicionar equipamento{% endif %} · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=carpina1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>{% if asset %}Editar {{ asset.name }}{% else %}Adicionar equipamento{% endif %}</h1></div><a class="button secondary small" href="{% url 'netcontrol-devices' %}">Voltar aos equipamentos</a></header>
 {% if form.errors %}<p class="notice danger" role="alert">Revise os campos indicados. Por segurança, senhas digitadas não são mantidas na página.</p>{% endif %}

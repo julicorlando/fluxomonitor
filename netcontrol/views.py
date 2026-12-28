@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 
 from flow.models import ApiKey
 
-from . import access
+from . import access, printers
 from .attention import issues
 from .audit import record
 from .forms import AgentForm, NetworkAssetForm
@@ -132,7 +132,10 @@ def device_detail(request, pk):
         port.peer = peers.get(port.pk)
     return render(request, 'netcontrol/device_detail.html', {
         'asset': asset, 'status': status, 'status_label': STATUS_LABELS.get(status, status), 'can_edit': access.can_edit(request.user),
-        'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot, 'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
+        'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot,
+        'printer': printers.describe(asset.snapshot['printer']) if asset.snapshot.get('printer') else None,
+        'usage': printers.usage(asset) if asset.kind == 'printer' else None,
+        'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
         'ports': ports, 'logs': asset.logs.all()[:50],
         'incidents': asset.incidents.select_related('interface')[:30]})
 

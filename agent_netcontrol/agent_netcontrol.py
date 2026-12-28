@@ -466,6 +466,79 @@ def parse_snmp(scalars, tables):
     return {'system': system, 'ports': ports}
 
 
+# --- Impressoras: Printer-MIB (RFC 3805) e Host Resources MIB ---------------------------
+
+PRT = '1.3.6.1.2.1.43.'
+# Index lengths: hrDeviceIndex alone, or hrDeviceIndex plus the row number.
+PRINTER = {'state': ('1.3.6.1.2.1.25.3.5.1.1', 1), 'errors': ('1.3.6.1.2.1.25.3.5.1.2', 1),
+           'pages': (PRT + '10.2.1.4', 2), 'page_unit': (PRT + '10.2.1.3', 2),
+           'colorant': (PRT + '12.1.1.4', 2),
+           's_color': (PRT + '11.1.1.3', 2), 's_type': (PRT + '11.1.1.5', 2), 's_name': (PRT + '11.1.1.6', 2),
+           's_max': (PRT + '11.1.1.8', 2), 's_level': (PRT + '11.1.1.9', 2),
+           't_max': (PRT + '8.2.1.9', 2), 't_level': (PRT + '8.2.1.10', 2), 't_media': (PRT + '8.2.1.12', 2),
+           't_name': (PRT + '8.2.1.13', 2), 't_desc': (PRT + '8.2.1.18', 2),
+           'a_severity': (PRT + '18.1.1.2', 2), 'a_text': (PRT + '18.1.1.8', 2)}
+PRINTER_STATES = {3: 'idle', 4: 'printing', 5: 'warmup'}
+# hrPrinterDetectedErrorState: bit 0 is the most significant bit of the first octet.
+PRINTER_ERRORS = ('low_paper', 'no_paper', 'low_toner', 'no_toner', 'door_open', 'jammed', 'offline', 'service',
+                  'no_input_tray', 'no_output_tray', 'no_supply', 'output_near_full', 'output_full', 'input_empty', 'maintenance')
+TONER_TYPES = {3, 5, 6, 21}
+
+
+def printer_text(value, limit=120):
+    if isinstance(value, bytes):
+        try:
+            value = value.decode('utf-8')
+        except UnicodeDecodeError:
+            value = value.decode('cp1252', 'replace')
+    return re.sub(r'[\x00-\x1f\x7f]+', ' ', str(value or '')).strip()[:limit]
+
+
+def printer_level(level, maximum):
+    """(percentual, situação). Valores negativos são códigos da Printer-MIB, não quantidades."""
+    if level is None:
+        return None, 'unknown'
+    level, maximum = int(level), int(maximum or 0)
+    if level == -3:
+        return None, 'some'  # Something remains, without a measured amount.
+    if level < 0:
+        return None, 'unknown'
+    if level == 0:
+        return 0, 'empty'
+    return (min(100, round(100 * level / maximum)), 'measured') if maximum > 0 else (None, 'some')
+
+
+def parse_printer(tables):
+    def column(name):
+        return tables.get(name, {})
+    result = {'state': next((PRINTER_STATES.get(int(v), 'unknown') for _, v in sorted(column('state').items())), 'unknown')}
+    bits = b''.join(v for _, v in sorted(column('errors').items())[:1] if isinstance(v, bytes))
+    result['errors'] = [name for i, name in enumerate(PRINTER_ERRORS) if i // 8 < len(bits) and bits[i // 8] & (0x80 >> i % 8)]
+    # Units 7 (impressions) and 8 (sheets); other units measure length or time.
+    result['pages'] = next((int(v) for key, v in sorted(column('pages').items())
+                            if int(v) >= 0 and int(column('page_unit').get(key) or 7) in (7, 8)), None)
+    result['supplies'], result['trays'], result['alerts'] = [], [], []
+    for key in sorted(set(column('s_level')) | set(column('s_name'))):
+        # For waste containers the MIB defines the level as remaining space: low is always bad.
+        percent, status = printer_level(column('s_level').get(key), column('s_max').get(key))
+        color = column('s_color').get(key)
+        result['supplies'].append({
+            'name': printer_text(column('s_name').get(key)) or f'Suprimento {key[-1]}',
+            'color': printer_text(column('colorant').get((key[0], int(color))), 30).lower() if color else '',
+            'toner': int(column('s_type').get(key) or 0) in TONER_TYPES, 'percent': percent, 'status': status})
+    for key in sorted(set(column('t_level')) | set(column('t_name'))):
+        percent, status = printer_level(column('t_level').get(key), column('t_max').get(key))
+        result['trays'].append({
+            'name': printer_text(column('t_name').get(key)) or printer_text(column('t_desc').get(key)) or f'Bandeja {key[-1]}',
+            'media': printer_text(column('t_media').get(key), 60), 'percent': percent, 'status': status})
+    for key in sorted(column('a_text')):
+        message = printer_text(column('a_text')[key], 200)
+        if message:
+            result['alerts'].append({'critical': int(column('a_severity').get(key) or 0) == 3, 'message': message})
+    result['supplies'], result['trays'], result['alerts'] = result['supplies'][:40], result['trays'][:20], result['alerts'][:30]
+    return result
+
+
 async def snmp_read(device):
     from pysnmp.hlapi.v3arch import asyncio as h
     credentials = device['credentials']
@@ -520,7 +593,26 @@ async def snmp_read(device):
                     if key.startswith(prefix) and suffix.isdigit() and value is not None:
                         rows[int(suffix)] = value.decode('utf-8', 'replace') if isinstance(value, bytes) and name != 'mac' else str(value) if name == 'st_type' else value
             tables[name] = rows
-        return parse_snmp(base, tables)
+        data = parse_snmp(base, tables)
+        if device.get('kind') == 'printer':
+            printer = {}
+            for name, (oid, size) in PRINTER.items():
+                rows, prefix = {}, oid + '.'
+                async for error, status, _, values in h.bulk_walk_cmd(engine, auth, target, h.ContextData(), 0, 10,
+                        h.ObjectType(h.ObjectIdentity(oid)), lexicographicMode=False, lookupMib=False, maxRows=100):
+                    if error:
+                        raise AgentError('SNMP parou de responder durante a leitura da impressora')
+                    if status:
+                        break
+                    for key, value in values:
+                        key, value = str(key), native(value)
+                        parts = key[len(prefix):].split('.') if key.startswith(prefix) else []
+                        if len(parts) == size and value is not None:
+                            rows[tuple(map(int, parts))] = value
+                printer[name] = rows
+            if any(printer.values()):
+                data['printer'] = parse_printer(printer)
+        return data
     finally:
         engine.close_dispatcher()
 
@@ -590,8 +682,9 @@ class Collector:
         if 'hosts' in data:
             sample['hosts'] = data['hosts']
             self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
-        if 'dhcp' in data:
-            sample['dhcp'] = data['dhcp']
+        for key in ('dhcp', 'printer'):
+            if key in data:
+                sample[key] = data[key]
         if data.get('logs'):
             sample['logs'] = [{'at': collected_at, 'topics': e['topics'][:80], 'message': redactor.clean(e['message'])[:250]} for e in data['logs']]
         if data.get('last_log') is not None:

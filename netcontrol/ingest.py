@@ -15,6 +15,7 @@ from flow.services import ZONE
 from .attention import review
 from .availability import rebuild_hours
 from .incidents import close_incident, notify, open_incident
+from . import printers
 from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, NetworkAsset
 
 MAX_SAMPLES = 100
@@ -149,6 +150,8 @@ def clean_sample(raw, now):
             continue
         if re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', mac):
             data['hosts'][mac] = {'ip': address, **{key: text(item, key, 80) for key in ('name', 'interface', 'platform')}}
+    if raw.get('printer') is not None:
+        data['printer'] = clean_printer(section(raw, 'printer', dict))
     for entry in section(raw, 'logs', list, 50):
         logged = stamp(entry, 'at')
         if logged < now - MAX_AGE:
@@ -156,6 +159,24 @@ def clean_sample(raw, now):
         logged = min(logged, now)
         data['logs'].append({'at': logged, 'topics': text(entry, 'topics', 80), 'message': text(entry, 'message', 250, True)})
     return data
+
+
+def clean_printer(raw):
+    state, errors = raw.get('state'), raw.get('errors') or []
+    if not isinstance(state, str) or state not in printers.STATES:
+        raise bad('state da impressora inválido')
+    if not isinstance(errors, list) or not all(isinstance(e, str) and e in printers.ERRORS for e in errors):
+        raise bad('errors da impressora inválido')
+
+    def level(item):
+        if item.get('status') not in ('measured', 'some', 'empty', 'unknown'):
+            raise bad('status do suprimento inválido')
+        return {'name': text(item, 'name', 120, True), 'percent': number(item, 'percent', 0, 100), 'status': item['status']}
+    return {
+        'state': state, 'errors': [e for e in printers.ERRORS if e in errors], 'pages': number(raw, 'pages', 0, BIG, True),
+        'supplies': [{**level(i), 'color': text(i, 'color', 30), 'toner': flag(i, 'toner') is True} for i in section(raw, 'supplies', list, 40)],
+        'trays': [{**level(i), 'media': text(i, 'media', 60)} for i in section(raw, 'trays', list, 20)],
+        'alerts': [{'critical': flag(i, 'critical') is True, 'message': text(i, 'message', 200, True)} for i in section(raw, 'alerts', list, 30)]}
 
 
 def availability_state(checks, protocol=''):
@@ -184,7 +205,7 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
         totals = {key: sum(i[key] or 0 for i in ports) if any(i[key] is not None for i in ports) else None for key in ('rx_bps', 'tx_bps')}
         totals = {key: value if value is None else min(value, BIG) for key, value in totals.items()}
         public = {'checks': data['checks'], 'error': data['error'], 'system': data['system']}
-        for key in ('dhcp', 'services'):
+        for key in ('dhcp', 'printer', 'services'):
             if data.get(key):
                 public[key] = data[key]
         sample, created = DeviceSample.objects.get_or_create(asset=asset, event_id=data['event_id'], defaults={
@@ -296,6 +317,8 @@ def update_live_state(asset, data, public, totals, state, now):
         else:
             asset.quality_streak = 0
             close_incident(asset, 'quality', at)
+    if 'printer' in data:
+        printers.update_incidents(asset, data['printer'], at, now)
     if state == 'up':
         review(asset, at, now)
     asset.save(update_fields=['attention_streak', 'last_checked', 'last_error', 'last_status', 'snapshot', 'failure_streak', 'quality_streak'])

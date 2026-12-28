@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% load static netcontrol %}
+{% block title %}Conexões de rede · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=links1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>Conexões de rede</h1><p>Qual porta de cada equipamento está ligada em qual, com o estado lido na última coleta.</p></div>{% if can_connect %}<a class="button" href="{% url 'netcontrol-link-create' %}">Adicionar conexão</a>{% endif %}</header>
+{% if companies|length > 1 %}<form class="filters noprint"><label>Empresa<select name="company"><option value="">Todas</option>{% for c in companies %}<option {% if company == c.code %}selected{% endif %}>{{ c.code }}</option>{% endfor %}</select></label><button>Filtrar</button></form>{% endif %}
+<div id="links-live" data-company="{{ company }}">
+{% if rows %}<p class="net-line link-summary">{{ rows|length }} {{ rows|length|pluralize:'conexão,conexões' }} · {{ active }} ativa{{ active|pluralize }}{% if problems %} · <strong class="missed">{{ problems }} com problema</strong>{% endif %}{% if incomplete %} · {{ incomplete }} sem todas as portas informadas{% endif %}</p>
+<div class="scroll panel"><table class="link-table"><thead><tr><th>De</th><th>Para</th><th>Estado</th><th>Velocidade</th><th title="Medido no equipamento da coluna De">Tráfego</th><th>Observação</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="{% url 'netcontrol-device' r.link.source_id %}">{{ r.link.source.name }}</a><br><small>{{ r.source_port|short_port|default:'Porta não informada' }}</small></td>
+<td><a href="{% url 'netcontrol-device' r.link.target_id %}">{{ r.link.target.name }}</a><br><small>{{ r.target_port|short_port|default:'Porta não informada' }}</small></td>
+<td><span class="pill {% if r.state == 'up' %}good{% elif r.state == 'offline' or r.state == 'down' %}bad{% else %}warn{% endif %}">{{ r.label }}</span></td>
+<td>{{ r.speed|bitrate }}{% if r.mismatch %}<br><small class="missed">Velocidades diferentes nas pontas</small>{% endif %}</td>
+<td>{% if r.rx is None and r.tx is None %}—{% else %}<span class="stack">RX {{ r.rx|bitrate }}<br>TX {{ r.tx|bitrate }}</span>{% if r.usage is not None %}<br><small>{{ r.usage }}% da capacidade</small>{% endif %}{% endif %}</td>
+<td>{{ r.link.notes|default:'—' }}{% if r.link.evidence != 'manual' %}<br><small>{{ r.link.get_evidence_display }}</small>{% endif %}</td>
+<td><div class="button-row"><a href="{% url 'netcontrol-link-edit' r.link.pk %}" aria-label="Editar conexão entre {{ r.link.source.name }} e {{ r.link.target.name }}">Editar</a><form method="post" action="{% url 'netcontrol-link-delete' r.link.pk %}" data-confirm="Remover a conexão entre {{ r.link.source.name }} e {{ r.link.target.name }}?">{% csrf_token %}<button class="secondary small" aria-label="Remover conexão entre {{ r.link.source.name }} e {{ r.link.target.name }}">Remover</button></form></div></td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<div class="empty-state panel"><strong>Nenhuma conexão cadastrada</strong><p>{% if can_connect %}Registre em qual porta cada equipamento está ligado para montar o mapa da rede.{% else %}São necessários pelo menos dois equipamentos para criar uma conexão.{% endif %}</p></div>{% endif %}
+{% if loose %}<section class="panel"><h2>Equipamentos sem conexão</h2><p>Ainda não aparecem ligados a nenhum outro no mapa.</p><ul class="loose-list">{% for a in loose %}<li><span>{{ a.name }}</span>{% if can_connect %}<a href="{% url 'netcontrol-link-create' %}?device={{ a.pk }}">Conectar</a>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+</div>
+{% if rows or loose %}<section class="panel"><h2>Mapa</h2><div class="scroll"><svg id="network-map" viewBox="0 0 980 200" role="img" aria-label="Mapa de equipamentos e conexões" class="net-map"></svg></div><div class="legend"><span><i class="topo-key up"></i> Ativa</span><span><i class="topo-key down"></i> Sem link ou offline</span><span><i class="topo-key"></i> Sem leitura das portas</span></div></section>{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{% static 'netcontrol/map.js' %}?v=links1" defer></script><script src="{% static 'netcontrol/links.js' %}?v=links1" defer></script>{% endblock %}

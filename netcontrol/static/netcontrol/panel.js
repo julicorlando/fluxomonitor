@@ -67,12 +67,6 @@ $('#net-tv').addEventListener('click',()=>{document.body.classList.add('tv-mode'
 $('#net-tv-exit').addEventListener('click',exitTV);document.addEventListener('keydown',e=>{if(e.key==='Escape')exitTV();});
 document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)document.body.classList.remove('tv-mode');});
 let mapLoaded=false;$('#net-map-box').addEventListener('toggle',e=>{if(e.target.open&&!mapLoaded)drawMap();});
-async function drawMap(){
-  const svg=$('#network-map'),ns='http://www.w3.org/2000/svg',r=await fetch('/netcontrol/topology.json?'+new URLSearchParams({company:company.value})).catch(()=>null);
-  if(!r||!r.ok)return;mapLoaded=true;const {nodes,links}=await r.json(),at=new Map();svg.replaceChildren();
-  nodes.forEach((n,i)=>{const a=2*Math.PI*i/nodes.length;at.set(n.id,{x:490+Math.cos(a)*Math.min(390,130+nodes.length*15),y:200+Math.sin(a)*160});});
-  const add=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=text;svg.append(e);return e;};
-  for(const l of links){const a=at.get(l.source_id),b=at.get(l.target_id),line=add('line',{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:l.evidence==='manual'?'var(--muted)':'var(--accent)','stroke-width':2,'stroke-dasharray':l.evidence==='inferred'?'6 4':'none'});const t=document.createElementNS(ns,'title');t.textContent=l.source_interface__name||'Conexão';line.append(t);}
-  for(const n of nodes){const p=at.get(n.id);add('rect',{x:p.x-65,y:p.y-18,width:130,height:36,rx:8,fill:['online','degraded'].includes(n.last_status)?'#007879':n.last_status==='offline'?'#ae0f0a':'#003f5d'});add('text',{x:p.x,y:p.y+4,'font-size':11,'text-anchor':'middle',fill:'#fff'},n.name.length>21?n.name.slice(0,20)+'…':n.name);}}
+async function drawMap(){mapLoaded=await NetMap.load($('#network-map'),company.value);}
 refresh(true);setInterval(()=>{if(!document.hidden&&!controller)refresh();},5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 })();

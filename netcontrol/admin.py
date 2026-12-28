@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.shortcuts import redirect
 
 from .models import CollectorAgent, Interface, NetworkAsset, NetworkIncident, NetworkLink, PollHistory, Site
 
@@ -41,7 +42,11 @@ class InterfaceAdmin(AdministratorOnly):
 
 @admin.register(NetworkLink)
 class NetworkLinkAdmin(AdministratorOnly):
-    list_display = ('source','target','source_interface','evidence')
+    # The generic form mixes the ports of every device; /netcontrol/links/ replaces it.
+    def changelist_view(self, request, extra_context=None): return redirect('netcontrol-links')
+    def add_view(self, request, form_url='', extra_context=None): return redirect('netcontrol-link-create')
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        return redirect('netcontrol-link-edit', object_id) if object_id.isascii() and object_id.isdigit() else redirect('netcontrol-links')
 
 @admin.register(PollHistory)
 class PollHistoryAdmin(ReadOnly):

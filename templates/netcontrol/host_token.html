@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Agente do servidor · GesTi{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Servidores</span><h1>Instalar o agente em {{ asset.name }}</h1><p>Ele envia CPU, memória e discos uma vez por minuto. Só envia dados: não recebe comandos.</p></div><a class="button secondary small" href="{% url 'netcontrol-device' asset.pk %}">Voltar ao servidor</a></header>
+<article><h2>1. Copie o token</h2><p>Ele não será exibido novamente e vale somente para este servidor. Gerar outro invalida este.</p><pre>{{ token }}</pre></article>
+<article><h2>2. No Windows, abra o PowerShell como administrador</h2><p>Cole o comando. O instalador pedirá o token.</p><pre>Invoke-WebRequest {{ base }}/static/netcontrol/host/gesti_servidor.ps1 -UseBasicParsing -OutFile $env:TEMP\gesti_servidor.ps1
+powershell -ExecutionPolicy Bypass -File $env:TEMP\gesti_servidor.ps1 -Instalar -Url {{ base }}</pre></article>
+<article><h2>No Linux</h2><pre>curl -fsSLo /tmp/gesti_servidor.py {{ base }}/static/netcontrol/host/gesti_servidor.py
+sudo python3 /tmp/gesti_servidor.py --instalar --url {{ base }}</pre></article>
+{% endblock %}

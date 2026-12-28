@@ -16,14 +16,18 @@ function card(d){
   const head=node('div','','device-head'),title=node('div');
   title.append(node('h3',d.name),node('small',[d.kind_label,d.company,d.location,d.ip].filter(Boolean).join(' · ')));
   head.append(title,node('span',d.status_label,'pill '+(TONE[d.status]||'')));box.append(head);
-  const metrics=node('div','','device-metrics'),s=d.system||{};
+  const metrics=node('div','','device-metrics'),s={...d.system,...(d.host&&d.host.disks?{cpu_percent:d.host.cpu_percent,memory_percent:d.host.memory_percent,uptime_seconds:d.host.uptime_seconds}:{})};
   metric(metrics,'Latência',d.latency_ms===null||d.latency_ms===undefined?'—':decimal(d.latency_ms)+' ms');
   metric(metrics,'Perda',d.packet_loss===null||d.packet_loss===undefined?'—':decimal(d.packet_loss,0)+'%');
   metric(metrics,'Disponível 24 h',d.availability_24h===null?'—':decimal(d.availability_24h,2)+'%');
   if(s.cpu_percent!=null||s.memory_percent!=null){
     metric(metrics,'CPU',s.cpu_percent==null?'—':decimal(s.cpu_percent,0)+'%');metric(metrics,'Memória',s.memory_percent==null?'—':decimal(s.memory_percent,0)+'%');
-    metric(metrics,'Temperatura',s.temperature_c==null?'—':decimal(s.temperature_c)+' °C');}
+    if(d.host?.disks?.length){const full=d.host.disks.reduce((a,b)=>b.percent>a.percent?b:a);metric(metrics,'Disco '+full.name,decimal(full.percent,0)+'%');}
+    else metric(metrics,'Temperatura',s.temperature_c==null?'—':decimal(s.temperature_c)+' °C');}
   box.append(metrics);
+  const supplies=(d.printer?.supplies||[]).filter(x=>x.percent!=null);
+  if(supplies.length)box.append(node('p',supplies.map(x=>`${x.name} ${x.percent}%`).join(' · '),'net-line'));
+  if(d.services?.length)box.append(node('p','Portas: '+d.services.map(x=>`${x.port} ${x.ok?'responde':'sem resposta'}`).join(' · '),'net-line'));
   if(d.ports.length){
     const up=d.ports.filter(p=>p.status==='online').length,list=node('ul','','net-ports');
     list.setAttribute('aria-label',`${up} de ${d.ports.length} portas com link`);
@@ -31,10 +35,11 @@ function card(d){
       const text=[p.name+(p.critical?' (crítica)':''),{online:'com link'+(p.speed_bps?' a '+rate(p.speed_bps):''),offline:'sem link',unknown:'estado desconhecido'}[p.status],p.errors?fmt(p.errors)+' erros hoje':'',p.drops?fmt(p.drops)+' quedas hoje':'',p.status==='online'&&p.rx_bps!==null?`RX ${rate(p.rx_bps)}, TX ${rate(p.tx_bps)}`:''].filter(Boolean).join(' · ');
       item.title=text;item.setAttribute('aria-label',text);list.append(item);}
     box.append(node('p',`${up} de ${d.ports.length} portas com link · RX ${rate(d.rx_bps)} · TX ${rate(d.tx_bps)}`,'net-line'),list);}
-  const extra=[d.protocol==='rdp'&&d.management!=null?(d.management?'Área de Trabalho Remota responde':'Área de Trabalho Remota não responde'):'',s.uptime_seconds==null?'':'Ligado há '+uptime(s.uptime_seconds),s.voltage_v==null?'':decimal(s.voltage_v)+' V',d.dhcp?`DHCP: ${d.dhcp.bound??'—'} de ${d.dhcp.total??'—'} ativos`:'',d.web===null||d.web===undefined?'':d.web?'Página de gerência responde':'Página de gerência não responde'].filter(Boolean);
+  const extra=[d.printer?.pages!=null?fmt(d.printer.pages)+' páginas impressas':'',d.protocol==='rdp'&&d.management!=null?(d.management?'Área de Trabalho Remota responde':'Área de Trabalho Remota não responde'):'',s.uptime_seconds==null?'':'Ligado há '+uptime(s.uptime_seconds),s.voltage_v==null?'':decimal(s.voltage_v)+' V',d.dhcp?`DHCP: ${d.dhcp.bound??'—'} de ${d.dhcp.total??'—'} ativos`:'',d.web===null||d.web===undefined?'':d.web?'Página de gerência responde':'Página de gerência não responde'].filter(Boolean);
   if(extra.length)box.append(node('p',extra.join(' · '),'net-line'));
   const missing=(d.dhcp?.critical||[]).filter(l=>l.status!=='bound');
   if(missing.length)box.append(node('p','Lease crítico inativo: '+missing.map(l=>l.comment||l.host||l.address).join(', '),'net-line alert'));
+  if(d.issues?.length)box.append(node('p','Atenção: '+d.issues.join('; '),'net-line alert'));
   if(d.error)box.append(node('p',d.error,'net-line alert'));
   const foot=node('div','','device-meta'),link=node('a','Ver detalhes ↗');link.href=`/netcontrol/devices/${d.id}/`;
   foot.append(link,node('span','Última coleta: '+(d.last_checked?time(d.last_checked):'nenhuma')));box.append(foot);return box;}

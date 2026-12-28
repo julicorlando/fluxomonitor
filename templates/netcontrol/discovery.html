@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}Descobrir aparelhos · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=app1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>Descobrir aparelhos</h1><p>Aparelhos que o MikroTik enxerga na rede e que ainda não são monitorados.{% if updated %} Última leitura: {{ updated }}.{% endif %}</p></div></header>
+{% if not updated %}<div class="empty-state panel"><strong>Nenhuma leitura ainda</strong><p>A lista aparece alguns minutos depois que um MikroTik com o protocolo RouterOS API estiver sendo coletado.</p></div>{% else %}
+<form class="filters noprint"><label>Buscar<input name="q" value="{{ q }}" placeholder="Nome, IP, MAC ou fabricante"></label><label>Tipo sugerido<select name="kind"><option value="">Todos</option>{% for value,label in kinds %}<option value="{{ value }}" {% if kind == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="inline-check"><input type="checkbox" name="all" value="1" {% if everything %}checked{% endif %}> Incluir celulares</label><label class="inline-check"><input type="checkbox" name="ignored" value="1" {% if ignored %}checked{% endif %}> Ver ocultados</label><button>Filtrar</button></form>
+<p class="net-line link-summary">{{ rows|length }} aparelho{{ rows|length|pluralize }}{% if hidden %} · {{ hidden }} com endereço aleatório, provavelmente celulares, fora da lista{% endif %}</p>
+<div class="host-list">{% for r in rows %}<article class="host-row"><div><strong>{{ r.host.name|default:r.host.ip }}</strong><small>{{ r.host.ip }} · {{ r.host.mac }}{% if r.host.interface %} · {{ r.host.interface }}{% endif %}</small><small>{% if r.vendor %}{{ r.vendor }} · {% endif %}Visto em {{ r.host.last_seen|date:'d/m H:i' }}</small></div><span class="pill">{{ r.kind }}</span>
+<div class="button-row"><a class="button small" href="{% url 'netcontrol-asset-create' %}?{{ r.query }}">Monitorar</a><form method="post">{% csrf_token %}<button class="secondary small" name="host" value="{{ r.host.pk|stringformat:'d' }}">{% if ignored %}Mostrar{% else %}Ocultar{% endif %}</button></form></div></article>
+{% empty %}<div class="empty-state panel">Nenhum aparelho para este filtro.</div>{% endfor %}</div>{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 """Validação e gravação de coletas de rede. Usado pela API e pelo coletor central."""
 import hashlib
+import ipaddress
 import json
 import re
 import uuid
@@ -11,9 +12,10 @@ from django.utils.dateparse import parse_datetime
 
 from flow.services import ZONE
 
+from .attention import review
 from .availability import rebuild_hours
 from .incidents import close_incident, notify, open_incident
-from .models import DeviceLog, DeviceSample, Interface, InterfaceDaily, NetworkAsset
+from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, NetworkAsset
 
 MAX_SAMPLES = 100
 MAX_INTERFACES = 512
@@ -137,6 +139,25 @@ def clean_sample(raw, now):
             'total': number(dhcp, 'total', 0, 1000000, True), 'bound': number(dhcp, 'bound', 0, 1000000, True),
             'critical': [{key: text(lease, key, 80) for key in ('address', 'mac', 'host', 'comment', 'status')}
                          for lease in section(dhcp, 'critical', list, 50)]}
+    if raw.get('printer'):
+        printer = section(raw, 'printer', dict)
+        errors = printer.get('errors') or []
+        if not isinstance(errors, list) or len(errors) > 20 or not all(isinstance(e, str) for e in errors):
+            raise bad('errors da impressora em formato inválido')
+        data['printer'] = {
+            'pages': number(printer, 'pages', 0, BIG, True), 'errors': [e[:30] for e in errors],
+            **{key: [{'name': text(i, 'name', 80, True), 'percent': number(i, 'percent', 0, 100), 'empty': flag(i, 'empty') is True}
+                     for i in section(printer, key, list, 20)] for key in ('supplies', 'trays')}}
+    data['services'] = [{'port': number(i, 'port', 1, 65535, True), 'ok': flag(i, 'ok') is True} for i in section(raw, 'services', list, 10)]
+    data['hosts'] = {}
+    for item in section(raw, 'hosts', list, 1000):
+        mac = text(item, 'mac', 17, True).upper()
+        try:
+            address = str(ipaddress.ip_address(text(item, 'ip', 45, True)))
+        except ValueError:
+            continue
+        if re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', mac):
+            data['hosts'][mac] = {'ip': address, **{key: text(item, key, 80) for key in ('name', 'interface', 'platform')}}
     for entry in section(raw, 'logs', list, 50):
         logged = stamp(entry, 'at')
         if logged < now - MAX_AGE:
@@ -172,8 +193,9 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
         totals = {key: sum(i[key] or 0 for i in ports) if any(i[key] is not None for i in ports) else None for key in ('rx_bps', 'tx_bps')}
         totals = {key: value if value is None else min(value, BIG) for key, value in totals.items()}
         public = {'checks': data['checks'], 'error': data['error'], 'system': data['system']}
-        if 'dhcp' in data:
-            public['dhcp'] = data['dhcp']
+        for key in ('dhcp', 'printer', 'services'):
+            if data.get(key):
+                public[key] = data[key]
         sample, created = DeviceSample.objects.get_or_create(asset=asset, event_id=data['event_id'], defaults={
             'digest': digest, 'agent': agent, 'collected_at': at, 'received_at': now, 'state': state,
             'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], 'data': public, **totals})
@@ -185,9 +207,27 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
         save_interfaces(asset, data['interfaces'], at, latest, now)
         DeviceLog.objects.bulk_create([DeviceLog(asset=asset, logged_at=e['at'], topics=e['topics'], message=e['message'],
             digest=digest_of([e['at'].isoformat(), e['topics'], e['message']])) for e in data['logs']], ignore_conflicts=True)
+        save_hosts(asset, data['hosts'], at)
         if latest:
             update_live_state(asset, data, public, totals, state, now)
         return True
+
+
+def save_hosts(asset, hosts, at):
+    if not hosts:
+        return
+    known = {h.mac: h for h in asset.discovered.filter(mac__in=hosts)}
+    changed = []
+    for mac, values in hosts.items():
+        row = known.get(mac)
+        if row and row.last_seen < at:
+            for key, value in values.items():
+                setattr(row, key, value or getattr(row, key))
+            row.last_seen = at
+            changed.append(row)
+    DiscoveredHost.objects.bulk_create([DiscoveredHost(asset=asset, mac=mac, first_seen=at, last_seen=at, **values)
+                                        for mac, values in hosts.items() if mac not in known], ignore_conflicts=True)
+    DiscoveredHost.objects.bulk_update(changed, ['ip', 'name', 'interface', 'platform', 'last_seen'], batch_size=300)
 
 
 def save_interfaces(asset, items, at, latest, now):
@@ -265,7 +305,9 @@ def update_live_state(asset, data, public, totals, state, now):
         else:
             asset.quality_streak = 0
             close_incident(asset, 'quality', at)
-    asset.save(update_fields=['last_checked', 'last_error', 'last_status', 'snapshot', 'failure_streak', 'quality_streak'])
+    if state == 'up':
+        review(asset, at, now)
+    asset.save(update_fields=['attention_streak', 'last_checked', 'last_error', 'last_status', 'snapshot', 'failure_streak', 'quality_streak'])
 
 
 def finish_batch(stamps, now=None):

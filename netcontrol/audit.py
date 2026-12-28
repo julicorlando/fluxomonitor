@@ -8,7 +8,7 @@ from flow.models import AuditLog
 from .models import NetworkAsset
 
 # Telemetry changes on every poll and is not an administrative change.
-VOLATILE = {'last_status', 'last_checked', 'last_error', 'snapshot', 'failure_streak', 'quality_streak',
+VOLATILE = {'last_status', 'last_checked', 'last_error', 'snapshot', 'failure_streak', 'quality_streak', 'attention_streak', 'host', 'host_at',
             'secret_updated_at'}
 
 

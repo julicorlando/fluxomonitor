@@ -36,6 +36,14 @@ def check(ip, port, timeout=5):
     return False, None, f'A porta {port} abriu, mas a Área de Trabalho Remota não respondeu'
 
 
+def port_open(ip, port, timeout=3):
+    try:
+        socket.create_connection((ip, port), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
 def internet(timeout=3):
     for address in INTERNET:
         try:

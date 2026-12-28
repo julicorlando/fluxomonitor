@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from flow.services import ZONE
 
+from .attention import issues
 from .availability import percent
 from .models import HourlyStat, Interface, InterfaceDaily, NetworkIncident
 
@@ -45,6 +46,8 @@ def panel(assets, now=None):
             'latency_ms': snap.get('latency_ms'), 'packet_loss': snap.get('packet_loss'),
             'web': checks.get('web'), 'management': checks.get('management'),
             'rx_bps': snap.get('rx_bps'), 'tx_bps': snap.get('tx_bps'), 'system': system, 'dhcp': snap.get('dhcp'),
+            'printer': snap.get('printer'), 'services': snap.get('services') or [], 'host': asset.host_data(now),
+            'issues': issues(asset, now) if current and state != 'offline' else [],
             'availability_24h': percent(day[asset.pk]['up'], day[asset.pk]['down']) if asset.pk in day else None,
             'ports': items})
     latencies = [r['latency_ms'] for r in rows if r['latency_ms'] is not None]

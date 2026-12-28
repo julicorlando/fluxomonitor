@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import links, reports, views
+from . import discovery, links, reports, views
 
 urlpatterns = [
     path('', views.dashboard, name='netcontrol-dashboard'),
@@ -10,6 +10,9 @@ urlpatterns = [
     path('devices/<int:pk>/', views.device_detail, name='netcontrol-device'),
     path('devices/<int:pk>/edit/', views.device_form, name='netcontrol-device-edit'),
     path('devices/<int:pk>/ports/', views.critical_ports, name='netcontrol-ports'),
+    path('devices/<int:pk>/host-token/', views.host_token, name='netcontrol-host-token'),
+    path('discovery/', discovery.discovery, name='netcontrol-discovery'),
+    path('app/', views.app_page, name='netcontrol-app'),
     path('links/', links.link_list, name='netcontrol-links'),
     path('links/new/', links.link_form, name='netcontrol-link-create'),
     path('links/<int:pk>/edit/', links.link_form, name='netcontrol-link-edit'),

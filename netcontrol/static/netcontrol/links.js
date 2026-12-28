@@ -14,10 +14,12 @@ if(form){
 const svg=document.getElementById('network-map'),live=document.getElementById('links-live');
 const draw=()=>svg&&NetMap.load(svg,live.dataset.company);
 draw();
+// The shared script only sees the forms present when the page loaded.
+const confirmForms=()=>live.querySelectorAll('form[data-confirm]').forEach(f=>f.addEventListener('submit',e=>{if(!confirm(f.dataset.confirm))e.preventDefault();}));
 setInterval(async()=>{
   if(document.hidden||live.contains(document.activeElement))return;
   try{const r=await fetch(location.href,{cache:'no-store'});if(!r.ok||r.redirected)return;
     const next=new DOMParser().parseFromString(await r.text(),'text/html').getElementById('links-live');
-    if(next&&!live.contains(document.activeElement)){live.replaceChildren(...next.childNodes);draw();}}catch{/* keeps the last values */}
+    if(next&&!live.contains(document.activeElement)){live.replaceChildren(...next.childNodes);confirmForms();draw();}}catch{/* keeps the last values */}
 },30000);
 })();

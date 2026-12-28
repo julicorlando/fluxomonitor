@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 BATCH = 25
 BATCH_BYTES = 700_000
 DEFAULTS = {'GESTI_URL': '', 'GESTI_TOKEN': '', 'AGENT_DB': 'agent_netcontrol.sqlite3', 'AGENT_LOG': 'agent_netcontrol.log',
@@ -255,6 +255,34 @@ def check_web(ip, port, https):
         connection.close()
 
 
+DISCOVER_SECONDS = 300
+MAC = re.compile(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}')
+
+
+def parse_hosts(arp, leases, neighbors):
+    """Aparelhos que o roteador conhece, um por MAC."""
+    hosts = {}
+
+    def note(row, ip, **extra):
+        mac = str(row.get('mac-address', '')).upper()
+        if not MAC.fullmatch(mac) or mac == '00:00:00:00:00:00':
+            return
+        host = hosts.setdefault(mac, {'mac': mac, 'ip': '', 'name': '', 'interface': '', 'platform': ''})
+        host['ip'] = host['ip'] or str(ip or '')
+        for key, value in extra.items():
+            host[key] = host[key] or str(value or '')
+    for row in arp or []:
+        if not truth(row.get('invalid')) and not truth(row.get('disabled')) and row.get('complete') not in ('false', False):
+            note(row, row.get('address'), interface=row.get('interface'))
+    for row in leases or []:
+        if row.get('status') == 'bound':
+            note(row, row.get('active-address') or row.get('address'), name=row.get('comment') or row.get('host-name'))
+    for row in neighbors or []:
+        note(row, row.get('address') or row.get('address4'), name=row.get('identity'), interface=row.get('interface'),
+             platform=' '.join(str(row[k]) for k in ('platform', 'board') if row.get(k)))
+    return [h for h in hosts.values() if h['ip']][:1000]
+
+
 # --- MikroTik: RouterOS API -----------------------------------------------------------
 
 def whole(value):
@@ -364,8 +392,12 @@ def collect_routeros(device, last_log):
         # Internal ids instead of names, which may contain commas.
         ids = ','.join(row['.id'] for row in read('/interface/ethernet/print') or [] if '.id' in row)
         rates = (read('/interface/ethernet/monitor', '=numbers=' + ids, '=once=') or []) if ids else []
-        return parse_routeros((read('/system/resource/print', required=True) or [{}])[0], read('/system/health/print') or [], interfaces,
-                              read('/interface/ethernet/print', '=stats=') or [], rates, read('/ip/dhcp-server/lease/print'), read('/log/print') or [], last_log)
+        leases = read('/ip/dhcp-server/lease/print')
+        data = parse_routeros((read('/system/resource/print', required=True) or [{}])[0], read('/system/health/print') or [], interfaces,
+                              read('/interface/ethernet/print', '=stats=') or [], rates, leases, read('/log/print') or [], last_log)
+        if device.get('discover'):
+            data['hosts'] = parse_hosts(read('/ip/arp/print'), leases, read('/ip/neighbor/print'))
+        return data
     except (LibRouterosError, OSError, UnicodeError) as error:
         raise AgentError(f'API MikroTik não respondeu ou recusou o acesso ({type(error).__name__})') from None
     finally:
@@ -385,6 +417,12 @@ COLUMNS = {'descr': IF + '2', 'type': IF + '3', 'speed': IF + '5', 'mac': IF + '
            'crc': '1.3.6.1.2.1.10.7.2.1.3', 'cpu': '1.3.6.1.2.1.25.3.3.1.2', 'st_type': '1.3.6.1.2.1.25.2.3.1.2',
            'st_size': '1.3.6.1.2.1.25.2.3.1.5', 'st_used': '1.3.6.1.2.1.25.2.3.1.6', 'g_name': '1.3.6.1.4.1.14988.1.1.3.100.1.2',
            'g_value': '1.3.6.1.4.1.14988.1.1.3.100.1.3', 'g_unit': '1.3.6.1.4.1.14988.1.1.3.100.1.4'}
+PRT = '1.3.6.1.2.1.43.'
+PRINTER = {'pr_error': '1.3.6.1.2.1.25.3.5.1.2', 'pr_pages': PRT + '10.2.1.4', 'pr_supply': PRT + '11.1.1.6', 'pr_max': PRT + '11.1.1.8',
+           'pr_level': PRT + '11.1.1.9', 'pr_tray': PRT + '8.2.1.18', 'pr_tray_max': PRT + '8.2.1.9', 'pr_tray_level': PRT + '8.2.1.10'}
+# hrPrinterDetectedErrorState, most significant bit first (RFC 2790).
+PRINTER_ERRORS = ('low_paper', 'no_paper', 'low_toner', 'no_toner', 'door_open', 'jammed', 'offline', 'service', 'tray_missing',
+                  'output_missing', 'supply_missing', 'output_near_full', 'output_full', 'input_tray_empty', 'overdue_maintenance')
 SCALARS = {'descr': '1.3.6.1.2.1.1.1.0', 'uptime': '1.3.6.1.2.1.1.3.0'}
 MIKROTIK = {'voltage': '1.3.6.1.4.1.14988.1.1.3.8.0', 'temperature': '1.3.6.1.4.1.14988.1.1.3.10.0'}
 ETHERNET_TYPES = {6, 62, 69, 71, 117}
@@ -434,6 +472,21 @@ def parse_snmp(scalars, tables):
     return {'system': system, 'ports': ports}
 
 
+def parse_printer(tables):
+    def percent(level, capacity):
+        # Negative values mean "unknown" or "some remaining" in the Printer-MIB.
+        return min(100, round(100 * int(level) / int(capacity))) if level is not None and capacity and int(capacity) > 0 and int(level) >= 0 else None
+
+    def rows(name, capacity, level):
+        return [{'name': str(text).strip('\x00 ')[:80] or f'Item {index}', 'percent': percent(tables[level].get(index), tables[capacity].get(index)),
+                 'empty': tables[level].get(index) == 0} for index, text in sorted(tables[name].items())][:20]
+    raw = next(iter(tables['pr_error'].values()), b'')
+    errors = [name for position, name in enumerate(PRINTER_ERRORS) if position // 8 < len(raw) and raw[position // 8] & (0x80 >> position % 8)]
+    pages = [int(v) for v in tables['pr_pages'].values()]
+    return {'pages': max(pages) if pages else None, 'errors': errors,
+            'supplies': rows('pr_supply', 'pr_max', 'pr_level'), 'trays': rows('pr_tray', 'pr_tray_max', 'pr_tray_level')}
+
+
 async def snmp_read(device):
     from pysnmp.hlapi.v3arch import asyncio as h
     credentials = device['credentials']
@@ -472,7 +525,8 @@ async def snmp_read(device):
         if mikrotik:
             base.update(await scalars(target, MIKROTIK))
         tables = {}
-        for name, oid in COLUMNS.items():
+        printer = device.get('kind') == 'printer'
+        for name, oid in {**COLUMNS, **(PRINTER if printer else {})}.items():
             if name.startswith('g_') and not mikrotik or name in ('rx32', 'tx32') and tables.get('rx64'):
                 continue
             rows, prefix = {}, oid + '.'
@@ -485,10 +539,15 @@ async def snmp_read(device):
                 for key, value in values:
                     key, value = str(key), native(value)
                     suffix = key[len(prefix):]
+                    if name.startswith('pr_'):
+                        suffix = suffix.rpartition('.')[2]  # Printer tables start with the device index.
                     if key.startswith(prefix) and suffix.isdigit() and value is not None:
-                        rows[int(suffix)] = value.decode('utf-8', 'replace') if isinstance(value, bytes) and name != 'mac' else str(value) if name == 'st_type' else value
+                        rows[int(suffix)] = value.decode('utf-8', 'replace') if isinstance(value, bytes) and name not in ('mac', 'pr_error') else str(value) if name == 'st_type' else value
             tables[name] = rows
-        return parse_snmp(base, tables)
+        data = parse_snmp(base, tables)
+        if printer:
+            data['printer'] = parse_printer(tables)
+        return data
     finally:
         engine.close_dispatcher()
 
@@ -508,6 +567,7 @@ def collect_snmp(device):
 class Collector:
     def __init__(self, config, store):
         self.config, self.store = config, store
+        self.discovered = {}
         self.counters = {}
 
     def rates(self, device_id, ports, at):
@@ -544,6 +604,8 @@ class Collector:
             checks['error'] = 'Credencial de leitura não informada'
             return sample
         key = f'log:{device["id"]}'
+        if device['protocol'] == 'ros_api':
+            device = {**device, 'discover': time.monotonic() >= self.discovered.get(device['id'], 0)}
         try:
             data = collect_routeros(device, self.store.get(key)) if device['protocol'] == 'ros_api' else collect_snmp(device)
         except AgentError as error:
@@ -552,6 +614,11 @@ class Collector:
         checks['management'] = True
         sample['system'] = data['system']
         sample['interfaces'] = self.rates(device['id'], data['ports'][:512], time.monotonic())
+        if 'printer' in data:
+            sample['printer'] = data['printer']
+        if 'hosts' in data:
+            sample['hosts'] = data['hosts']
+            self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
         if 'dhcp' in data:
             sample['dhcp'] = data['dhcp']
         if data.get('logs'):

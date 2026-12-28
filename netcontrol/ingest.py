@@ -146,8 +146,11 @@ def clean_sample(raw, now):
     return data
 
 
-def availability_state(checks):
+def availability_state(checks, protocol=''):
     """Indisponível exige evidência: falha de credencial sozinha não derruba o SLA."""
+    if protocol == 'rdp' and checks['management'] is not None:
+        # A server that answers ping without remote desktop is useless to its users.
+        return 'up' if checks['management'] else 'down'
     if any(checks.values()):
         return 'up'
     if checks['icmp'] is False or (checks['web'] is False and checks['management'] is False):
@@ -164,7 +167,7 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
     now = now or timezone.now()
     with transaction.atomic():
         asset = NetworkAsset.objects.select_for_update(of=('self',)).select_related('company').get(pk=asset_id)
-        at, state = data['collected_at'], availability_state(data['checks'])
+        at, state = data['collected_at'], availability_state(data['checks'], asset.protocol)
         ports = [i for i in data['interfaces'] if i['physical']]
         totals = {key: sum(i[key] or 0 for i in ports) if any(i[key] is not None for i in ports) else None for key in ('rx_bps', 'tx_bps')}
         totals = {key: value if value is None else min(value, BIG) for key, value in totals.items()}
@@ -243,7 +246,8 @@ def update_live_state(asset, data, public, totals, state, now):
     close_incident(asset, 'no_data', at)
     if state == 'down':
         asset.failure_streak += 1
-        incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}) não respondeu às verificações de rede.')
+        incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}): {data["error"]}.' if asset.protocol == 'rdp' and data['error']
+                                 else f'{asset.name} ({asset.ip}) não respondeu às verificações de rede.')
         # One failed round is recorded; a message waits for the confirmation.
         if asset.failure_streak >= 2:
             notify(asset, 'offline', at, now, f'{incident.detail} Sem resposta desde {incident.opened_at.astimezone(ZONE):%d/%m/%Y %H:%M} (Brasília).')

@@ -53,3 +53,7 @@ Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por
 ## Conexões entre equipamentos
 
 `/netcontrol/links/` registra qual porta está ligada em qual (operadores, nas empresas liberadas). O estado, a velocidade e o tráfego vêm da última coleta das portas informadas; o cadastro não altera os equipamentos. Cada porta aceita uma conexão, e dois cabos entre os mesmos equipamentos exigem portas diferentes. Os endereços antigos em `/admin/netcontrol/networklink/` abrem esta tela. O mapa também aparece no painel de rede.
+
+## Servidor em nuvem (RDP)
+
+O protocolo **Área de Trabalho Remota (RDP)** faz ping e o primeiro contato do RDP (porta 3389 por padrão), sem abrir sessão nem usar credencial. A disponibilidade segue a resposta do RDP; ping bloqueado não conta como falha. Endereços públicos aceitam somente este protocolo ou HTTP / ICMP. Se o próprio GesTi estiver sem internet, o estado fica desconhecido em vez de offline.

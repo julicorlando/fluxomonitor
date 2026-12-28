@@ -38,7 +38,7 @@ def panel(assets, now=None):
                   'drops': today[p.pk].drops if p.pk in today else 0} for p in ports[asset.pk]]
         rows.append({
             'id': asset.pk, 'name': asset.name, 'kind': asset.kind, 'kind_label': asset.get_kind_display(), 'ip': asset.ip,
-            'company': asset.company.code if asset.company_id else None, 'location': asset.location,
+            'company': asset.company.code if asset.company_id else None, 'location': asset.location, 'protocol': asset.protocol,
             'criticality': asset.criticality, 'status': state, 'status_label': STATUS_LABELS.get(state, state),
             'last_checked': asset.last_checked.isoformat() if asset.last_checked else None,
             'error': asset.last_error if current else '',

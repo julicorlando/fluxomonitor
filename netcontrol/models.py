@@ -262,6 +262,15 @@ class DiscoveredHost(models.Model):
         constraints = [models.UniqueConstraint(fields=['asset','mac'], name='netcontrol_unique_host')]
 
 
+class MacTable(models.Model):
+    """Em qual porta de cada switch ou roteador os MACs aparecem. Só a última leitura."""
+    asset = models.OneToOneField(NetworkAsset, on_delete=models.CASCADE, related_name='mac_table')
+    macs = models.JSONField(default=dict, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    # Set by the search button and cleared by the server collector.
+    requested_at = models.DateTimeField(null=True, blank=True)
+
+
 class DeviceLog(models.Model):
     asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='logs')
     digest = models.CharField(max_length=64)

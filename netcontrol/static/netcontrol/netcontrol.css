@@ -15,9 +15,14 @@
 .net-line{font-size:12px;color:var(--muted);margin-bottom:10px;overflow-wrap:anywhere}
 .net-line.alert{color:var(--amber)}
 .net-supplies{margin:4px 0 12px;padding:0;list-style:none;font-size:13px}
-.net-supplies li{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
+.net-supplies li{padding:4px 0;flex-wrap:wrap}
+.net-supplies small{flex-basis:100%;color:var(--muted)}
 .net-supplies .low strong{color:var(--red)}
-meter{width:140px;vertical-align:middle}
+.ink{display:flex;align-items:center;gap:12px;--ink:var(--accent)}
+.ink.cyan{--ink:#00a9e0}.ink.magenta{--ink:#e0218a}.ink.yellow{--ink:#f5c800}.ink.black{--ink:#0a0a0a}
+.ink-track{flex:1;min-width:90px;height:14px;border-radius:7px;overflow:hidden;background:#aab4c2;border:1px solid var(--muted)}
+.ink-track i{display:block;height:100%;background:var(--ink);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.ink strong{min-width:44px;text-align:right}
 .net-map{width:100%;min-width:650px;max-height:500px}
 .net-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 20px}
 .net-form input:not([type=checkbox]),.net-form select{width:100%}

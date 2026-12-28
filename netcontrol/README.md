@@ -49,3 +49,7 @@ Quedas repostas pela fila do agente entram no histórico sem gerar mensagem atra
 ## Retenção
 
 Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por hora e por dia, usados nos relatórios, não são removidos.
+
+## Conexões entre equipamentos
+
+`/netcontrol/links/` registra qual porta está ligada em qual (operadores, nas empresas liberadas). O estado, a velocidade e o tráfego vêm da última coleta das portas informadas; o cadastro não altera os equipamentos. Cada porta aceita uma conexão, e dois cabos entre os mesmos equipamentos exigem portas diferentes. Os endereços antigos em `/admin/netcontrol/networklink/` abrem esta tela. O mapa também aparece no painel de rede.

@@ -14,3 +14,9 @@ def elapsed(seconds):
 @register.filter
 def dash(value):
     return '—' if value in (None, '') else value
+
+
+@register.filter
+def short_port(name):
+    """“port 12: Gigabit Copper” ocupa duas linhas na tabela; o número basta."""
+    return str(name or '').split(':')[0]

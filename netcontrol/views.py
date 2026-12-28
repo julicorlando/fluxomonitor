@@ -16,7 +16,8 @@ from flow.models import ApiKey
 from . import access
 from .audit import record
 from .forms import AgentForm, NetworkAssetForm
-from .models import CollectorAgent, NetworkLink
+from .links import link_rows, neighbours
+from .models import CollectorAgent
 from .status import STATUS_LABELS
 
 editor = user_passes_test(access.can_edit)
@@ -40,9 +41,9 @@ def topology_json(request):
     now = timezone.now()
     nodes = [{'id': a.pk, 'name': a.name, 'kind': a.kind, 'ip': a.ip, 'last_status': a.live_status(now),
               'location': a.location, 'site_id': a.site_id} for a in assets]
-    ids = [n['id'] for n in nodes]
-    links = list(NetworkLink.objects.filter(source_id__in=ids, target_id__in=ids)
-                 .values('source_id', 'target_id', 'evidence', 'source_interface__name'))
+    links = [{'id': r['link'].pk, 'source_id': r['link'].source_id, 'target_id': r['link'].target_id, 'evidence': r['link'].evidence,
+              'source_interface__name': r['source_port'], 'target_interface__name': r['target_port'], 'state': r['state'],
+              'state_label': r['label'], 'speed_bps': r['speed']} for r in link_rows(assets, now)]
     return JsonResponse({'nodes': nodes, 'links': links})
 
 
@@ -92,10 +93,13 @@ def legacy_create(request):
 def device_detail(request, pk):
     asset = get_object_or_404(access.visible_assets(request.user), pk=pk)
     status = asset.live_status()
+    ports, peers = list(asset.interfaces.order_by('-physical', 'index')), neighbours(asset, access.visible_assets(request.user))
+    for port in ports:
+        port.peer = peers.get(port.pk)
     return render(request, 'netcontrol/device_detail.html', {
         'asset': asset, 'status': status, 'status_label': STATUS_LABELS.get(status, status), 'can_edit': access.can_edit(request.user),
         'system': asset.snapshot.get('system', {}), 'dhcp': asset.snapshot.get('dhcp'), 'snapshot': asset.snapshot,
-        'ports': asset.interfaces.order_by('-physical', 'index'), 'logs': asset.logs.all()[:50],
+        'ports': ports, 'logs': asset.logs.all()[:50],
         'incidents': asset.incidents.select_related('interface')[:30]})
 
 

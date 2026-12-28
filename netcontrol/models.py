@@ -110,11 +110,16 @@ class Interface(models.Model):
     def __str__(self): return f'{self.asset}: {self.name}'
 
 class NetworkLink(models.Model):
+    EVIDENCE = [('manual','Cadastrada manualmente'),('lldp','Informada pelo equipamento (LLDP)'),('inferred','Suposta, falta conferir')]
     source = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='links_out')
     target = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='links_in')
     source_interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.SET_NULL)
-    evidence = models.CharField(max_length=20, choices=[('manual','Manual'),('lldp','LLDP'),('inferred','Inferida')], default='manual')
+    target_interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    evidence = models.CharField(max_length=20, choices=EVIDENCE, default='manual')
     notes = models.CharField(max_length=180, blank=True)
+    class Meta:
+        verbose_name = 'conexão de rede'
+        verbose_name_plural = 'conexões de rede'
     def __str__(self): return f'{self.source} → {self.target}'
 
 class PollHistory(models.Model):

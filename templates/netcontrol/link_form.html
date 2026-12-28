@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}{% if link %}Editar conexão{% else %}Adicionar conexão{% endif %} · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=links1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>{% if link %}Editar conexão{% else %}Adicionar conexão{% endif %}</h1><p>Isto registra o cabo entre dois equipamentos. Nada é alterado neles.</p></div><a class="button secondary small" href="{% url 'netcontrol-links' %}">Voltar às conexões</a></header>
+{% if form.errors %}<div class="notice danger" role="alert">{% if form.non_field_errors %}{{ form.non_field_errors }}{% else %}Revise os campos indicados.{% endif %}</div>{% endif %}
+<form method="post" novalidate id="link-form">{% csrf_token %}
+<div class="link-ends"><section class="panel"><h2>De</h2><div class="net-form single">{% include 'netcontrol/link_field.html' with field=form.source %}{% include 'netcontrol/link_field.html' with field=form.source_interface %}</div></section>
+<section class="panel"><h2>Para</h2><div class="net-form single">{% include 'netcontrol/link_field.html' with field=form.target %}{% include 'netcontrol/link_field.html' with field=form.target_interface %}</div></section></div>
+<section class="panel"><div class="net-form">{% include 'netcontrol/link_field.html' with field=form.evidence %}{% include 'netcontrol/link_field.html' with field=form.notes %}</div></section>
+<div class="button-row"><button>Salvar conexão</button>{% if not link %}<button name="another" value="1" class="secondary">Salvar e adicionar outra</button>{% endif %}<a class="button secondary" href="{% url 'netcontrol-links' %}">Cancelar</a></div></form>
+{{ ports|json_script:'port-options' }}
+{% endblock %}
+{% block scripts %}<script src="{% static 'netcontrol/links.js' %}?v=links1" defer></script>{% endblock %}

@@ -18,6 +18,7 @@ from flow.models import ApiKey
 from . import access, printers
 from .attention import issues
 from .audit import record
+from .discovery import origin_of
 from .forms import AgentForm, NetworkAssetForm
 from .links import link_rows, neighbours
 from .models import CollectorAgent
@@ -136,6 +137,7 @@ def device_detail(request, pk):
         'printer': printers.describe(asset.snapshot['printer']) if asset.snapshot.get('printer') else None,
         'usage': printers.usage(asset) if asset.kind == 'printer' else None,
         'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
+        'place': origin_of(asset, access.visible_assets(request.user)),
         'ports': ports, 'logs': asset.logs.all()[:50],
         'incidents': asset.incidents.select_related('interface')[:30]})
 

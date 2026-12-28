@@ -16,7 +16,7 @@ from .attention import review
 from .availability import rebuild_hours
 from .incidents import close_incident, notify, open_incident
 from . import printers
-from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, NetworkAsset
+from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, MacTable, NetworkAsset
 
 MAX_SAMPLES = 100
 MAX_INTERFACES = 512
@@ -150,6 +150,12 @@ def clean_sample(raw, now):
             continue
         if re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', mac):
             data['hosts'][mac] = {'ip': address, **{key: text(item, key, 80) for key in ('name', 'interface', 'platform')}}
+    if raw.get('macs') is not None:
+        data['macs'] = {}
+        for item in section(raw, 'macs', list, 3000):
+            mac = text(item, 'mac', 17, True).upper()
+            if re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', mac):
+                data['macs'][mac] = text(item, 'port', 120, True)
     if raw.get('printer') is not None:
         data['printer'] = clean_printer(section(raw, 'printer', dict))
     for entry in section(raw, 'logs', list, 50):
@@ -220,6 +226,8 @@ def record_sample(asset_id, data, digest, agent=None, now=None):
         DeviceLog.objects.bulk_create([DeviceLog(asset=asset, logged_at=e['at'], topics=e['topics'], message=e['message'],
             digest=digest_of([e['at'].isoformat(), e['topics'], e['message']])) for e in data['logs']], ignore_conflicts=True)
         save_hosts(asset, data['hosts'], at)
+        if latest and 'macs' in data:
+            MacTable.objects.update_or_create(asset=asset, defaults={'macs': data['macs'], 'read_at': at})
         if latest:
             update_live_state(asset, data, public, totals, state, now)
         return True

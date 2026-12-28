@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 BATCH = 25
 BATCH_BYTES = 700_000
 DEFAULTS = {'GESTI_URL': '', 'GESTI_TOKEN': '', 'AGENT_DB': 'agent_netcontrol.sqlite3', 'AGENT_LOG': 'agent_netcontrol.log',
@@ -397,6 +397,8 @@ def collect_routeros(device, last_log):
                               read('/interface/ethernet/print', '=stats=') or [], rates, leases, read('/log/print') or [], last_log)
         if device.get('discover'):
             data['hosts'] = parse_hosts(read('/ip/arp/print'), leases, read('/ip/neighbor/print'))
+            data['macs'] = {str(r.get('mac-address', '')).upper(): str(r.get('on-interface') or r.get('interface') or '')
+                            for r in read('/interface/bridge/host/print') or [] if not truth(r.get('local'))}
         return data
     except (LibRouterosError, OSError, UnicodeError) as error:
         raise AgentError(f'API MikroTik não respondeu ou recusou o acesso ({type(error).__name__})') from None
@@ -539,20 +541,23 @@ def parse_printer(tables):
     return result
 
 
-async def snmp_read(device):
-    from pysnmp.hlapi.v3arch import asyncio as h
+def snmp_identity(h, device):
     credentials = device['credentials']
     if device['protocol'] == 'snmp':
-        auth = h.CommunityData(credentials['community'], mpModel=1)
-    else:
-        options = {}
-        if device.get('snmp_auth'):
-            options.update(authKey=credentials['auth_key'], authProtocol={'MD5': h.USM_AUTH_HMAC96_MD5, 'SHA': h.USM_AUTH_HMAC96_SHA,
-                'SHA256': h.USM_AUTH_HMAC192_SHA256, 'SHA512': h.USM_AUTH_HMAC384_SHA512}[device['snmp_auth']])
-            if device.get('snmp_priv'):
-                options.update(privKey=credentials['priv_key'], privProtocol={'DES': h.USM_PRIV_CBC56_DES, 'AES': h.USM_PRIV_CFB128_AES,
-                    'AES256': h.USM_PRIV_CFB256_AES}[device['snmp_priv']])
-        auth = h.UsmUserData(device['username'], **options)
+        return h.CommunityData(credentials['community'], mpModel=1)
+    options = {}
+    if device.get('snmp_auth'):
+        options.update(authKey=credentials['auth_key'], authProtocol={'MD5': h.USM_AUTH_HMAC96_MD5, 'SHA': h.USM_AUTH_HMAC96_SHA,
+            'SHA256': h.USM_AUTH_HMAC192_SHA256, 'SHA512': h.USM_AUTH_HMAC384_SHA512}[device['snmp_auth']])
+        if device.get('snmp_priv'):
+            options.update(privKey=credentials['priv_key'], privProtocol={'DES': h.USM_PRIV_CBC56_DES, 'AES': h.USM_PRIV_CFB128_AES,
+                'AES256': h.USM_PRIV_CFB256_AES}[device['snmp_priv']])
+    return h.UsmUserData(device['username'], **options)
+
+
+async def snmp_read(device):
+    from pysnmp.hlapi.v3arch import asyncio as h
+    auth = snmp_identity(h, device)
     engine = h.SnmpEngine()
 
     def native(value):
@@ -567,7 +572,9 @@ async def snmp_read(device):
             raise AgentError(f'SNMP sem resposta válida (verifique IP, credencial e lista de acesso; {type(error).__name__})')
         return {} if status else dict(zip(names, (native(v[1]) for v in values)))
     try:
-        target = await h.UdpTransportTarget.create((device['ip'], device['port']), timeout=2, retries=1)
+        # A printer waking from power saving may miss the first requests.
+        patience = {'timeout': 3, 'retries': 3} if device.get('kind') == 'printer' else {'timeout': 2, 'retries': 1}
+        target = await h.UdpTransportTarget.create((device['ip'], device['port']), **patience)
         base = await scalars(target, SCALARS)
         if base.get('uptime') is None:
             raise AgentError('SNMP respondeu sem permissão de leitura')
@@ -627,6 +634,54 @@ def collect_snmp(device):
         raise AgentError(f'Falha na consulta SNMP ({type(error).__name__})') from None
 
 
+# --- Tabela de MACs dos switches (BRIDGE-MIB e Q-BRIDGE-MIB) ----------------------------
+
+FDB_VLAN, FDB, FDB_PORT = '1.3.6.1.2.1.17.7.1.2.2.1.2', '1.3.6.1.2.1.17.4.3.1.2', '1.3.6.1.2.1.17.1.4.1.2'
+
+
+def parse_mac_table(rows, bridge_ports):
+    """{MAC: ifIndex}. O MAC são os seis últimos números do índice; porta 0 é desconhecida."""
+    found = {}
+    for suffix, port in rows.items():
+        if len(suffix) >= 6 and int(port) > 0 and all(0 <= b <= 255 for b in suffix[-6:]):
+            found[':'.join(f'{b:02X}' for b in suffix[-6:])] = int(bridge_ports.get((int(port),), port))
+    return found
+
+
+async def mac_table_read(device):
+    from pysnmp.hlapi.v3arch import asyncio as h
+    auth, engine = snmp_identity(h, device), h.SnmpEngine()
+    try:
+        target = await h.UdpTransportTarget.create((device['ip'], device['port']), timeout=3, retries=2)
+
+        async def walk(oid):
+            rows, prefix = {}, oid + '.'
+            async for error, status, _, values in h.bulk_walk_cmd(engine, auth, target, h.ContextData(), 0, 25,
+                    h.ObjectType(h.ObjectIdentity(oid)), lexicographicMode=False, lookupMib=False, maxRows=8000):
+                if error:
+                    raise AgentError('SNMP não respondeu à leitura da tabela de MACs')
+                if status:
+                    break
+                for key, value in values:
+                    key = str(key)
+                    if key.startswith(prefix) and hasattr(value, '__int__') and not hasattr(value, 'asOctets'):
+                        rows[tuple(map(int, key[len(prefix):].split('.')))] = int(value)
+            return rows
+        ports = await walk(FDB_PORT)
+        return parse_mac_table(await walk(FDB_VLAN) or await walk(FDB), ports)
+    finally:
+        engine.close_dispatcher()
+
+
+def collect_mac_table(device):
+    try:
+        return asyncio.run(asyncio.wait_for(mac_table_read(device), 40))
+    except AgentError:
+        raise
+    except Exception as error:
+        raise AgentError(f'Falha na leitura da tabela de MACs ({type(error).__name__})') from None
+
+
 # --- Coleta ---------------------------------------------------------------------------
 
 class Collector:
@@ -669,7 +724,7 @@ class Collector:
             checks['error'] = 'Credencial de leitura não informada'
             return sample
         key = f'log:{device["id"]}'
-        if device['protocol'] == 'ros_api':
+        if device['protocol'] == 'ros_api' or device.get('kind') == 'switch':
             device = {**device, 'discover': time.monotonic() >= self.discovered.get(device['id'], 0)}
         try:
             data = collect_routeros(device, self.store.get(key)) if device['protocol'] == 'ros_api' else collect_snmp(device)
@@ -679,8 +734,18 @@ class Collector:
         checks['management'] = True
         sample['system'] = data['system']
         sample['interfaces'] = self.rates(device['id'], data['ports'][:512], time.monotonic())
-        if 'hosts' in data:
-            sample['hosts'] = data['hosts']
+        if device.get('discover'):
+            sample['hosts'] = data.get('hosts', [])
+            macs = data.get('macs')
+            if macs is None:
+                names = {port['index']: port['name'] for port in data['ports']}
+                try:
+                    macs = {mac: names.get(index, f'porta {index}') for mac, index in collect_mac_table(device).items()}
+                except AgentError as error:
+                    # Monitoring goes on; only the origin of each device stays unknown.
+                    log.warning('Equipamento %s: %s', device['id'], error)
+            if macs is not None:
+                sample['macs'] = [{'mac': mac, 'port': port[:120]} for mac, port in macs.items() if port][:3000]
             self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
         for key in ('dhcp', 'printer'):
             if key in data:

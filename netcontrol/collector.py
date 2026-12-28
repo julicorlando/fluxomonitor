@@ -12,7 +12,7 @@ from . import rdp
 from .credentials import credentials_for
 from .crypto import CredentialError
 from .ingest import clean_sample, finish_batch, record_sample
-from .models import NetworkAsset, PollHistory
+from .models import MacTable, NetworkAsset, PollHistory
 
 log = logging.getLogger(__name__)
 NO_INTERNET = 'O GesTi está sem internet; estado do servidor externo desconhecido'
@@ -35,7 +35,8 @@ def pending(now=None):
     now = now or timezone.now()
     assets = NetworkAsset.objects.filter(enabled=True, collection_mode='central', ip__isnull=False).exclude(protocol='none').order_by('pk')
     # Half a second of slack keeps the cadence of the previous sample.
-    return [a for a in assets if a.last_checked is None or (now - a.last_checked).total_seconds() >= a.expected_interval - 0.5]
+    asked = set(MacTable.objects.filter(requested_at__isnull=False).values_list('asset_id', flat=True))
+    return [a for a in assets if a.last_checked is None or a.pk in asked or (now - a.last_checked).total_seconds() >= a.expected_interval - 0.5]
 
 
 def describe(asset):
@@ -103,6 +104,10 @@ class CentralCollector:
 
     def collect(self, assets):
         """Consulta em paralelo e grava em sequência. Devolve {id: detalhe}."""
+        asked = MacTable.objects.filter(asset__in=assets, requested_at__lte=timezone.now())
+        for pk in asked.values_list('asset_id', flat=True):
+            self.reader.discovered.pop(pk, None)
+        started = timezone.now()
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = [(asset, pool.submit(self.read, asset)) for asset in assets]
             samples = []
@@ -139,6 +144,8 @@ class CentralCollector:
                 PollHistory.objects.create(asset=asset, successful=successful, detail=detail)
             results[asset.pk] = detail
         finish_batch(stamps)
+        # Answered or not, the search is over for these devices.
+        MacTable.objects.filter(asset__in=assets, requested_at__lte=started).update(requested_at=None)
         return results
 
 

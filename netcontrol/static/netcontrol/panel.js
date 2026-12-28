@@ -29,7 +29,12 @@ function card(d){
   const pr=d.printer;
   if(pr){
     const list=node('ul','','net-supplies');
-    for(const i of pr.supplies.filter(i=>i.toner||i.low)){const item=node('li','',i.low?'low':'');item.append(node('span',i.name),node('strong',i.text));list.append(item);}
+    for(const i of pr.supplies.filter(i=>i.toner||i.low)){const item=node('li','','ink '+i.tone+(i.low?' low':'')),track=node('span','','ink-track'),fill=node('i');
+      // The bar shows the colour; the name stays for the mouse and for screen readers.
+      item.title=i.name+': '+i.text;track.setAttribute('role','img');track.setAttribute('aria-label',i.name);
+      if(i.percent!=null){fill.style.width=i.percent+'%';track.append(fill);}
+      if(!i.toner||!i.tone)item.append(node('small',i.toner?i.name:/imag|drum|cilindro/i.test(i.name)?'Unidade de imagem':i.name));
+      item.append(track,node('strong',i.text));list.append(item);}
     if(list.children.length)box.append(list);
     box.append(node('p',[pr.state_label,pr.pages==null?'':fmt(pr.pages)+' páginas',...pr.trays.map(t=>t.name+': '+t.text)].filter(Boolean).join(' · '),'net-line'));
     if(pr.problems.length)box.append(node('p',pr.problems.map(p=>p.label).join(', '),'net-line alert'));}

@@ -1,0 +1,1 @@
+{% load netcontrol %}{% if place %}<small>Conectado em <a href="{% url 'netcontrol-device' place.device.pk %}">{{ place.device.name }}</a>, <strong>{{ place.port|short_port }}</strong>{% if place.others %}, junto com mais {{ place.others }} na mesma porta (há um switch comum, ponto de acesso ou outro switch no caminho){% endif %}</small>{% endif %}

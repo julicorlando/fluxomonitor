@@ -24,6 +24,18 @@ def is_low(item):
     return item['status'] == 'empty' or (item['percent'] is not None and item['percent'] <= LOW_PERCENT)
 
 
+TONES = {'cyan': ('cyan', 'ciano'), 'magenta': ('magenta',), 'yellow': ('yellow', 'amarelo'), 'black': ('black', 'preto')}
+
+
+def tone(item):
+    """Cor do suprimento, informada pela impressora ou presente no nome."""
+    for text in (item.get('color', ''), item['name']):
+        found = [key for key, words in TONES.items() if any(word in text.lower() for word in words)]
+        if len(found) == 1:
+            return found[0]
+    return ''
+
+
 def level_text(item):
     if item['percent'] is not None:
         return f'{item["percent"]:.0f}%'
@@ -35,7 +47,7 @@ def describe(data):
         # "Vazio" suits a tray; a waste container at 0% is the opposite of empty.
         return [{**item, 'text': 'Vazio' if key == 'trays' and item['status'] == 'empty' else level_text(item), 'low': is_low(item)}
                 for item in data[key]]
-    return {**data, 'state_label': STATES[data['state']], 'supplies': rows('supplies'), 'trays': rows('trays'),
+    return {**data, 'state_label': STATES[data['state']], 'supplies': [{**item, 'tone': tone(item)} for item in rows('supplies')], 'trays': rows('trays'),
             'problems': [{'label': ERRORS[e], 'blocking': e in BLOCKING} for e in data['errors']]}
 
 

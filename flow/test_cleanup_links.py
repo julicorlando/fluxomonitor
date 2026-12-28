@@ -191,16 +191,16 @@ class PublicLinkTests(TestCase):
         self.client.post('/public-links/',{'action':'revoke','link_id':created.pk});created.refresh_from_db();self.assertIsNotNone(created.revoked_at)
     def test_https_admin_form_keeps_csrf_provenance_and_public_url_private(self):
         from django.test import Client,override_settings
-        with override_settings(ALLOWED_HOSTS=['fluxo.axionwebdigital.com.br']):
+        with override_settings(ALLOWED_HOSTS=['helpdesk.shoppingcarpina.com.br']):
             client=Client(enforce_csrf_checks=True);client.force_login(self.user)
-            host={'HTTP_HOST':'fluxo.axionwebdigital.com.br'}
+            host={'HTTP_HOST':'helpdesk.shoppingcarpina.com.br'}
             response=client.get('/public-links/',secure=True,**host)
             self.assertEqual(response['Referrer-Policy'],'same-origin')
             token=client.cookies['csrftoken'].value
             body={'csrfmiddlewaretoken':token,'label':'Consulta segura','duration_days':2,'start':'2025-05-10','end':'2025-05-10'}
             self.assertEqual(client.post('/public-links/',body,secure=True,HTTP_ORIGIN='https://evil.example',**host).status_code,403)
             self.assertEqual(client.post('/public-links/',body,secure=True,**host).status_code,403)
-            response=client.post('/public-links/',body,secure=True,HTTP_REFERER='https://fluxo.axionwebdigital.com.br/public-links/',**host)
+            response=client.post('/public-links/',body,secure=True,HTTP_REFERER='https://helpdesk.shoppingcarpina.com.br/public-links/',**host)
             self.assertContains(response,'Link público gerado')
             self.assertEqual(client.get('/public/testtoken/',secure=True,**host)['Referrer-Policy'],'no-referrer')
 

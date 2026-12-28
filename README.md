@@ -8,8 +8,8 @@ Aplicação para três câmeras: 192.168.1.235, 192.168.1.236 e 192.168.1.237. P
 2. Configure `SECRET_KEY` e `POSTGRES_PASSWORD` com valores aleatórios diferentes. Não use os exemplos. Gere cada segredo com `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 3. Implante. PostgreSQL usa volume persistente. O serviço web aplica migrações e cadastra as três câmeras automaticamente. Verifique disponibilidade de 8086 antes de implantar; altere o lado esquerdo de `8086:8000` se ocupado.
 4. No terminal do serviço **web** execute `python manage.py createsuperuser` e siga as perguntas. Nenhuma senha padrão é criada.
-5. Na Cloudflare, no túnel existente, configure `fluxo.axionwebdigital.com.br` para o serviço HTTP `10.0.0.147:8086`, desde que o processo cloudflared consiga alcançar esse endereço.
-6. Abra `https://fluxo.axionwebdigital.com.br`. Acesse `/admin/` para renomear câmeras, cadastrar seus seriais e inspecionar envios originais.
+5. Na Cloudflare, no túnel existente, configure `helpdesk.shoppingcarpina.com.br` para o serviço HTTP `10.0.0.147:8086`, desde que o processo cloudflared consiga alcançar esse endereço.
+6. Abra `https://helpdesk.shoppingcarpina.com.br`. Acesse `/admin/` para renomear câmeras, cadastrar seus seriais e inspecionar envios originais.
 7. Faça backup regular do PostgreSQL pelo Coolify. Não remova o volume de dados ao redeploy.
 
 O container web escuta internamente 8000; 8086 é a porta publicada no servidor. O túnel encerra HTTPS. Não configure redirecionamento HTTP→HTTPS interno sem avaliar o proxy. DEBUG permanece desligado.
@@ -30,7 +30,7 @@ O token aparece somente nessa execução; guarde-o. Todas as APIs exigem `Author
 | POST | `/api/camera/dataUpload` | Captura nativa ou leitura normalizada |
 | POST | `/api/camera/heartBeat` | Sinal de funcionamento |
 
-Exemplo: `curl -H "Authorization: Bearer $FLUXO_TOKEN" 'https://fluxo.axionwebdigital.com.br/api/v1/live/'`.
+Exemplo: `curl -H "Authorization: Bearer $FLUXO_TOKEN" 'https://helpdesk.shoppingcarpina.com.br/api/v1/live/'`.
 
 ## Recebimento e integração real
 

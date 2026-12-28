@@ -4,7 +4,7 @@ from datetime import datetime,timezone
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 
-URL='https://fluxo.axionwebdigital.com.br/health/monitor/'
+URL='https://helpdesk.shoppingcarpina.com.br/health/monitor/'
 TITLE='[GesTi] Monitor externo: falha de disponibilidade'
 MARKER='<!-- gesti-external-monitor-v1 -->'
 

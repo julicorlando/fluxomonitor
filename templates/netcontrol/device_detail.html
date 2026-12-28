@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static netcontrol %}
 {% block title %}{{ asset.name }} · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=carpina1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">{{ asset.get_kind_display }}{% if asset.company %} · {{ asset.company }}{% endif %}</span><h1>{{ asset.name }}</h1><p>{{ asset.ip|default:'Sem IP' }}{% if asset.location %} · {{ asset.location }}{% endif %} · Criticidade {{ asset.get_criticality_display|lower }}</p></div><div class="button-row noprint"><span class="pill {% if status == 'online' %}good{% elif status == 'offline' %}bad{% elif status != 'disabled' %}warn{% endif %}">{{ status_label }}</span><a class="button secondary small" href="{% url 'netcontrol-reports' %}?device={{ asset.pk }}">Relatório</a>{% if can_edit %}<a class="button secondary small" href="{% url 'netcontrol-device-edit' asset.pk %}">Editar</a>{% endif %}</div></header>
 {% if asset.last_error %}<p class="notice">{{ asset.last_error }}</p>{% endif %}

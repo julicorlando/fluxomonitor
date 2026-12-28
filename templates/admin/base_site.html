@@ -1,0 +1,9 @@
+{% extends "admin/base.html" %}
+{% load static i18n %}
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | GesTi · Shopping Carpina{% endblock %}
+{% block extrahead %}{{ block.super }}<link rel="icon" type="image/svg+xml" href="{% static 'gesti/icon.svg' %}?v=carpina1"><meta name="theme-color" content="#141f39"><link rel="stylesheet" href="{% static 'gesti/admin-brand.css' %}?v=carpina1">{% endblock %}
+{% block branding %}
+<div id="site-name"><a class="carpina-admin-brand" href="{% url 'admin:index' %}">{% include 'brand_logo.html' %}<span>GesTi · Administração</span></a></div>
+{% if user.is_anonymous %}{% include "admin/color_theme_toggle.html" %}{% endif %}
+{% endblock %}
+{% block nav-global %}{% endblock %}

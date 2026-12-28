@@ -1,0 +1,59 @@
+/* Keep Django admin's own layout and theme switch; supply brand tokens. */
+@font-face { font-family: "Speak TF"; src: local("SpeakTF-Bold"), local("Speak TF Bold"); font-weight: 700 900; font-display: swap; }
+@font-face { font-family: "Frutiger 57"; src: local("FrutigerLTStd-Cn"), local("Frutiger 57 Condensed"); font-weight: 400; font-display: swap; }
+:root, html[data-theme="light"], html[data-theme="dark"] {
+  --primary: #007879;
+  --secondary: #003f5d;
+  --accent: #eabc00;
+  --header-color: #f5fbfc;
+  --header-link-color: #fff;
+  --header-branding-color: #fff;
+  --header-bg: #141f39;
+  --breadcrumbs-bg: #003f5d;
+  --breadcrumbs-fg: #c7e0e6;
+  --breadcrumbs-link-fg: #fff;
+  --button-bg: #007879;
+  --button-hover-bg: #003f5d;
+  --default-button-bg: #003f5d;
+  --default-button-hover-bg: #007879;
+  --delete-button-bg: #ae0f0a;
+  --delete-button-hover-bg: #87100b;
+  --font-family-primary: "Frutiger 57", "Segoe UI", Arial, sans-serif;
+}
+html[data-theme="light"], :root {
+  --link-fg: #007879;
+  --link-hover-color: #003f5d;
+  --link-selected-fg: #003f5d;
+  --error-fg: #ae0f0a;
+  --body-fg: #141f39;
+  --darkened-bg: #f3f6f5;
+  --selected-row: #e0f1ee;
+}
+html[data-theme="dark"] {
+  --body-bg: #141f39;
+  --body-fg: #f5fbfc;
+  --darkened-bg: #1d2e49;
+  --link-fg: #73d6c5;
+  --link-hover-color: #b8dce8;
+  --error-fg: #ffac98;
+  --selected-row: #234d50;
+}
+@media(prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --body-bg: #141f39;
+    --body-fg: #f5fbfc;
+    --darkened-bg: #1d2e49;
+    --link-fg: #73d6c5;
+    --link-hover-color: #b8dce8;
+    --error-fg: #ffac98;
+    --selected-row: #234d50;
+  }
+}
+#header { border-top: 5px solid; border-image: linear-gradient(120deg,#007879 0 24%,#eabc00 24% 43%,#a2bf1a 43% 62%,#003f5d 62% 82%,#e74011 82%) 1; }
+#site-name .carpina-admin-brand { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: #fff; font-family: "Speak TF", "Segoe UI", sans-serif; font-weight: 700; font-size: 18px; }
+#site-name .brand-logo-plate { display: inline-flex; align-items: center; background: #fff; border-radius: 5px; padding: 8px 10px; width: 190px; box-sizing: border-box; }
+#site-name .brand-logo-plate img { width: 100%; height: auto; display: block; }
+@media(max-width: 600px) {
+  #site-name .brand-logo-plate { width: 160px; }
+  #site-name .carpina-admin-brand { font-size: 15px; gap: 7px; }
+}

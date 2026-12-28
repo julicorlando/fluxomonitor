@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static l10n %}
 {% block title %}GesTi · Central de TI{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'gesti/support-dashboard.css' %}?v=2"><link rel="stylesheet" href="{% static 'gesti/support-suite.css' %}?v=1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'gesti/support-dashboard.css' %}?v=carpina1"><link rel="stylesheet" href="{% static 'gesti/support-suite.css' %}?v=1">{% endblock %}
 {% block content %}
 <div class="it-dashboard">
 <header class="it-hero"><div><span class="eyebrow">GesTi / Service desk</span><h1>Sua operação de TI,<br>em uma única visão.</h1><p>Priorize o que importa. Acompanhe prazos, equipe e a experiência de quem precisa de suporte.</p><div class="it-hero-pills"><span class="it-badge {% if worker_ok and cfg.enabled %}ok{% else %}risk{% endif %}"><span class="dot"></span>{% if worker_ok and cfg.enabled %}Bot em operação{% elif not cfg.enabled %}Bot pausado{% else %}Processador sem contato{% endif %}</span><span class="it-badge {% if cfg.webhook_ready %}ok{% else %}risk{% endif %}">{% if cfg.webhook_ready %}WhatsApp configurado{% else %}Verificar recebimento{% endif %}</span></div></div><div class="it-hero-side"><span class="it-live"><span class="dot live-dot"></span> Operação ao vivo</span><strong>{{ dash.active }}</strong><span>na fila de atendimento neste filtro</span><a href="#fila" class="button">Ir para a fila ↓</a></div></header>

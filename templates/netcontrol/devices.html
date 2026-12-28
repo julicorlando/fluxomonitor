@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static %}
 {% block title %}Equipamentos de rede · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=carpina1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">Infraestrutura / inventário</span><h1>Equipamentos de rede</h1><p>MikroTik, switches e demais periféricos monitorados por empresa.</p></div><a class="button" href="{% url 'netcontrol-asset-create' %}">Adicionar equipamento</a></header>
 <form class="filters noprint"><label>Empresa<select name="company"><option value="">Todas</option>{% for c in companies %}<option {% if company == c.code %}selected{% endif %}>{{ c.code }}</option>{% endfor %}</select></label><button>Filtrar</button></form>

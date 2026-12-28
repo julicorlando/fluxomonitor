@@ -57,7 +57,7 @@ class NetworkAssetCreateTests(TestCase):
     def test_rejected_form_does_not_return_the_typed_secret(self):
         self.client.force_login(self.user)
         response = self.post(ip='8.8.8.8')
-        self.assertContains(response, 'endereço privado', status_code=400)
+        self.assertContains(response, 'Endereço público aceita somente', status_code=400)
         self.assertNotContains(response, 'leitura-secreta', status_code=400)
 
     def test_blank_secret_keeps_it_but_new_address_requires_it_again(self):

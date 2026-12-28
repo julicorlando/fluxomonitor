@@ -7,6 +7,7 @@ from helpdesk.models import Company
 from . import access
 from .credentials import CREDENTIAL_ENV
 from .models import CollectorAgent, NetworkAsset
+from .rdp import is_public
 
 def private_address(value):
     address = ipaddress.ip_address(value)
@@ -35,7 +36,7 @@ class NetworkAssetForm(forms.ModelForm):
         labels = {
             'name': 'Nome', 'kind': 'Tipo', 'company': 'Empresa', 'location': 'Local físico', 'criticality': 'Criticidade',
             'site': 'Unidade (opcional)', 'manufacturer': 'Fabricante', 'model': 'Modelo', 'patrimony': 'Patrimônio', 'mac': 'MAC',
-            'ip': 'Endereço IP', 'collection_mode': 'Quem coleta', 'protocol': 'Protocolo', 'port': 'Porta da API / SNMP',
+            'ip': 'Endereço IP', 'collection_mode': 'Quem coleta', 'protocol': 'Protocolo', 'port': 'Porta da API / SNMP / RDP',
             'web_port': 'Porta da página de gerência', 'web_https': 'A página de gerência usa HTTPS',
             'expected_interval': 'Intervalo esperado de coleta (segundos)', 'latency_alert_ms': 'Alertar latência a partir de (ms)',
             'sla_target': 'Meta de disponibilidade (%)', 'enabled': 'Monitoramento ativo', 'username': 'Usuário de leitura',
@@ -43,7 +44,7 @@ class NetworkAssetForm(forms.ModelForm):
             'credential_env': 'Variável de ambiente (alternativa do coletor central)',
         }
         help_texts = {
-            'port': 'Vazio usa o padrão: 8728 na API MikroTik, 161 no SNMP. Informe 8729 para a API com TLS.',
+            'port': 'Vazio usa o padrão: 8728 na API MikroTik, 161 no SNMP, 3389 no RDP. Informe 8729 para a API com TLS.',
             'web_port': 'Ex.: 80 ou 443. Vazio não verifica a página.',
             'latency_alert_ms': '0 desativa. O alerta abre após três coletas seguidas acima do limite.',
             'verify_tls': 'Desmarque se a API com TLS (8729) usa certificado autoassinado.',
@@ -69,8 +70,8 @@ class NetworkAssetForm(forms.ModelForm):
 
     def clean_ip(self):
         value = self.cleaned_data['ip']
-        if value and not private_address(value):
-            raise forms.ValidationError('Informe um endereço privado da rede de gerência.')
+        if value and not private_address(value) and not is_public(value):
+            raise forms.ValidationError('Este endereço não pode ser monitorado.')
         return value
 
     def clean_credential_env(self):
@@ -84,6 +85,11 @@ class NetworkAssetForm(forms.ModelForm):
         protocol, central = data.get('protocol'), data.get('collection_mode') == 'central'
         if not central and protocol == 'routeros':
             self.add_error('protocol', 'RouterOS REST é coletado pelo servidor. No agente local use RouterOS API.')
+        if not central and protocol == 'rdp':
+            self.add_error('collection_mode', 'A Área de Trabalho Remota é verificada pelo servidor GesTi.')
+        # Credentials and management protocols never leave the internal network.
+        if data.get('ip') and is_public(data['ip']) and protocol not in ('rdp', 'http_icmp', 'none'):
+            self.add_error('ip', 'Endereço público aceita somente Área de Trabalho Remota (RDP) ou HTTP / ICMP.')
         if protocol in ('routeros', 'ros_api', 'snmpv3') and not data.get('username'):
             self.add_error('username', 'Informe o usuário de leitura.')
         if protocol == 'snmpv3' and data.get('snmp_priv') and not data.get('snmp_auth'):

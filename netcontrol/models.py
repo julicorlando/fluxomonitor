@@ -15,12 +15,12 @@ class Site(models.Model):
 
 class NetworkAsset(models.Model):
     KINDS = [('router','Roteador/MikroTik'),('switch','Switch'),('ap','Access Point'),('camera','Câmera IP'),('printer','Impressora'),('nvr','NVR'),('server','Servidor'),('other','Outro')]
-    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7'),('ros_api','RouterOS API (8728/8729)'),('snmpv3','SNMP v3'),('http_icmp','HTTP / ICMP')]
+    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7'),('ros_api','RouterOS API (8728/8729)'),('snmpv3','SNMP v3'),('http_icmp','HTTP / ICMP'),('rdp','Área de Trabalho Remota (RDP)')]
     MODES = [('central','Servidor GesTi (exige rota até o equipamento)'),('agent','Agente coletor local')]
     CRITICALITIES = [('critical','Crítica'),('high','Alta'),('normal','Normal'),('low','Baixa')]
     SNMP_AUTH = [('','Sem autenticação'),('MD5','MD5'),('SHA','SHA-1'),('SHA256','SHA-256'),('SHA512','SHA-512')]
     SNMP_PRIV = [('','Sem criptografia'),('DES','DES'),('AES','AES-128'),('AES256','AES-256')]
-    DEFAULT_PORTS = {'snmp':161,'snmpv3':161,'ros_api':8728,'routeros':443}
+    DEFAULT_PORTS = {'snmp':161,'snmpv3':161,'ros_api':8728,'routeros':443,'rdp':3389}
     SECRET_FIELDS = {'snmp':('community',),'snmpv3':('auth_key','priv_key'),'ros_api':('password',),'routeros':('password',)}
     name = models.CharField(max_length=120)
     kind = models.CharField(max_length=12, choices=KINDS, default='other')

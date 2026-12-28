@@ -8,12 +8,14 @@ from django.utils import timezone
 
 from agent_netcontrol import agent_netcontrol as reader
 
+from . import rdp
 from .credentials import credentials_for
 from .crypto import CredentialError
 from .ingest import clean_sample, finish_batch, record_sample
 from .models import NetworkAsset, PollHistory
 
 log = logging.getLogger(__name__)
+NO_INTERNET = 'O GesTi está sem internet; estado do servidor externo desconhecido'
 PATH_ERROR = 'O servidor não alcança o roteador nem a rede; estado do equipamento desconhecido'
 
 
@@ -57,9 +59,19 @@ class CentralCollector:
         sample = self.probe(device, timezone.now().isoformat())
         if asset.protocol == 'routeros' and not problem:
             self.read_rest(asset, device, sample)
+        if asset.protocol == 'rdp':
+            self.read_rdp(asset, sample)
         if problem and sample['checks']['management'] is None:
             sample['checks']['error'] = problem
         return sample
+
+    @staticmethod
+    def read_rdp(asset, sample):
+        checks = sample['checks']
+        checks['management'], latency, checks['error'] = rdp.check(asset.ip, asset.effective_port)
+        if checks['management'] and not checks['icmp']:
+            # Cloud firewalls usually drop ping; that is not packet loss.
+            checks.update(icmp=None, packet_loss=None, latency_ms=latency)
 
     def read_rest(self, asset, device, sample):
         """RouterOS REST v7: os campos são os mesmos da API nativa."""
@@ -94,8 +106,13 @@ class CentralCollector:
                     log.error('Coleta de rede interrompida: equipamento %s (%s)', asset.pk, type(error).__name__)
         # Everything silent at once points at the path. The router keeps its own
         # outage; devices behind it are unknown instead of falsely unavailable.
-        if reader.all_failed([s for _, s in samples]):
-            for asset, sample in samples:
+        outside = [(a, s) for a, s in samples if rdp.is_public(a.ip)]
+        inside = [(a, s) for a, s in samples if not rdp.is_public(a.ip)]
+        silent = [s for _, s in outside if not any(s['checks'][k] for k in ('icmp', 'web', 'management'))]
+        if silent and not rdp.internet():
+            reader.mark_isolated(silent, NO_INTERNET)
+        if reader.all_failed([s for _, s in inside]):
+            for asset, sample in inside:
                 if asset.kind != 'router':
                     reader.mark_isolated([sample], PATH_ERROR)
         results, stamps = {}, {}

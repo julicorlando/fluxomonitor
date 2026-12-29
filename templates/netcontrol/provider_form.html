@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}{% if provider %}Editar provedor{% else %}Adicionar provedor{% endif %} · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=isp1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / internet</span><h1>{% if provider %}Editar {{ provider.name }}{% else %}Adicionar provedor{% endif %}</h1><p>Isto só diz ao GesTi qual IP acompanhar. Nada é alterado no MikroTik.</p></div><a class="button secondary small" href="{% url 'netcontrol-providers' %}">Voltar aos provedores</a></header>
+{% if form.errors %}<div class="notice danger" role="alert">{% if form.non_field_errors %}{{ form.non_field_errors }}{% else %}Revise os campos indicados.{% endif %}</div>{% endif %}
+<form method="post" novalidate>{% csrf_token %}<section class="panel"><div class="net-form">{% for field in form %}<div>{{ field.label_tag }}{{ field }}{% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}{{ field.errors }}</div>{% endfor %}</div>
+{% if found %}<p class="net-line">Encontrados no MikroTik: {% for ip, interface in found.items %}<strong>{{ ip }}</strong> ({{ interface }}){% if not forloop.last %}, {% endif %}{% endfor %}</p><datalist id="wan-ips">{% for ip, interface in found.items %}<option value="{{ ip }}">{{ interface }}</option>{% endfor %}</datalist>{% endif %}</section>
+<div class="button-row"><button>Salvar provedor</button><a class="button secondary" href="{% url 'netcontrol-providers' %}">Cancelar</a></div></form>
+{% endblock %}

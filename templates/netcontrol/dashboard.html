@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load static %}
 {% block title %}Painel de rede · GesTi{% endblock %}
-{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=scan1">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=isp1">{% endblock %}
 {% block content %}
 <header class="page-heading"><div><span class="eyebrow">Infraestrutura / rede e periféricos</span><h1>Painel de rede</h1><p>Rede, servidores, impressoras e câmeras, com atualização contínua.</p></div>
 <div class="button-row noprint">{% if can_edit and has_assets %}<form method="post" action="{% url 'netcontrol-discovery' %}">{% csrf_token %}<button class="secondary small" name="search" value="1">Buscar na rede</button></form>{% endif %}<span class="pill" id="net-state" role="status">Conectando</span><button id="net-pause" class="secondary small">Pausar painel</button><button id="net-tv" class="secondary small">Modo TV ↗</button></div></header>
@@ -10,17 +10,18 @@
 {% else %}
 <div class="filters noprint"><label>Empresa<select id="net-company"><option value="">Todas</option>{% for c in companies %}<option value="{{ c.code }}">{{ c.code }}{% if c.name != c.code %} · {{ c.name }}{% endif %}</option>{% endfor %}</select></label>
 <label>Mostrar<select id="net-filter"><option value="">Todos os equipamentos</option><option value="problems">Somente com problema</option><option value="router">MikroTik / roteadores</option><option value="switch">Switches</option><option value="printer">Impressoras</option><option value="server">Servidores</option><option value="camera">Câmeras</option><option value="nvr">NVR</option><option value="ap">Access Points</option></select></label>
-<a class="button secondary small push" href="{% url 'netcontrol-reports' %}">Relatórios</a>{% if can_edit %}<a class="button small" href="{% url 'netcontrol-asset-create' %}">Adicionar equipamento</a>{% endif %}</div>
+<a class="button secondary small push" href="{% url 'netcontrol-reports' %}">Relatórios</a>{% if can_edit %}<a class="button small" href="{% url 'netcontrol-asset-create' %}">Adicionar equipamento</a><a class="button secondary small" href="{% url 'netcontrol-providers' %}">Provedores</a>{% endif %}</div>
 <section class="stats-grid" aria-label="Situação da rede">
 <div class="card stat-card primary"><span class="stat-label">Equipamentos online</span><div class="number" id="net-online">—</div><div class="stat-foot" id="net-online-foot">Aguardando dados</div></div>
 <div class="card stat-card" id="net-offline-card"><span class="stat-label">Offline</span><div class="number" id="net-offline">—</div><div class="stat-foot" id="net-attention">Aguardando dados</div></div>
 <div class="card stat-card"><span class="stat-label">Latência média</span><div class="number" id="net-latency">—</div><div class="stat-foot">Última coleta de cada equipamento</div></div>
 <div class="card stat-card"><span class="stat-label">Portas com link</span><div class="number" id="net-ports">—</div><div class="stat-foot" id="net-port-errors">Aguardando dados</div></div></section>
 <p id="net-notice" class="notice" role="status" hidden></p>
+<section id="net-providers-box" class="net-section" hidden><div class="section-head"><h2>Provedores de internet</h2>{% if can_edit %}<a class="noprint" href="{% url 'netcontrol-providers' %}">Gerenciar e ver quedas</a>{% endif %}</div><div id="net-providers" class="device-grid"></div></section>
 <section id="net-incidents-box" hidden><div class="section-head"><h2>Incidentes abertos</h2></div><div id="net-incidents" class="timeline"></div></section>
 <section class="net-section"><div class="section-head"><h2>Equipamentos</h2><div class="legend" style="margin:0"><span><i class="net-port up"></i> Link ativo</span><span><i class="net-port"></i> Sem link</span><span><i class="net-port warn"></i> Erros hoje</span><span><i class="net-port down"></i> Crítica sem link</span></div></div><div id="net-devices" class="device-grid"><div class="empty-state panel">Carregando equipamentos…</div></div></section>
 <details class="section-disclosure noprint" id="net-map-box"><summary>Mapa de conexões</summary><div class="scroll"><svg id="network-map" viewBox="0 0 980 200" role="img" aria-label="Mapa de equipamentos e conexões" class="net-map"></svg></div><p id="topology-note">Mostra as conexões cadastradas{% if can_edit %} em <a href="{% url 'netcontrol-links' %}">Conexões de rede</a>{% endif %}; não é uma descoberta automática.</p></details>
 <div class="coverage-strip"><span id="net-updated">Aguardando a primeira consulta…</span><span>Consulta do painel a cada 5 s</span></div>
 <button id="net-tv-exit" class="tv-exit secondary">Sair do modo TV · Esc</button>
 {% endif %}{% endblock %}
-{% block scripts %}{% if has_assets %}<script src="{% static 'netcontrol/map.js' %}?v=links1" defer></script><script src="{% static 'netcontrol/panel.js' %}?v=scan1" defer></script>{% endif %}{% endblock %}
+{% block scripts %}{% if has_assets %}<script src="{% static 'netcontrol/map.js' %}?v=links1" defer></script><script src="{% static 'netcontrol/panel.js' %}?v=isp1" defer></script>{% endif %}{% endblock %}

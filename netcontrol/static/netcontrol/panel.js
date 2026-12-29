@@ -60,7 +60,13 @@ function render(data){
   $('#net-latency').textContent=s.latency_ms===null?'—':decimal(s.latency_ms)+' ms';$('#net-ports').textContent=`${s.ports_up} / ${s.ports_total}`;
   $('#net-port-errors').textContent=s.ports_with_errors?`${s.ports_with_errors} com erros hoje`:'Sem erros hoje';
   const list=$('#net-incidents');list.replaceChildren();$('#net-incidents-box').hidden=!data.incidents.length;
-  for(const i of data.incidents){const row=node('div','','timeline-row'),text=node('div');text.append(node('strong',`${i.label} · ${i.device}${i.port?' · '+i.port:''}`),node('p',i.detail,'net-line'));row.append(text,node('span','Desde '+time(i.opened_at),'pill '+(['offline','printer'].includes(i.kind)?'bad':'warn')));list.append(row);}
+  for(const i of data.incidents){const row=node('div','','timeline-row'),text=node('div');text.append(node('strong',`${i.label} · ${i.device}${i.port?' · '+i.port:''}`),node('p',i.detail,'net-line'));row.append(text,node('span','Desde '+time(i.opened_at),'pill '+(['offline','printer','provider'].includes(i.kind)?'bad':'warn')));list.append(row);}
+  const isp=$('#net-providers');$('#net-providers-box').hidden=!data.providers.length;
+  isp.replaceChildren(...data.providers.map(p=>{const box=node('article','','net-card '+(p.state==='down'?'offline':'')),head=node('div','','device-head'),title=node('div');
+    title.append(node('h3',p.name),node('small',[p.ip,p.port].filter(Boolean).join(' · ')));head.append(title,node('span',p.label,'pill '+p.tone));box.append(head);
+    if(p.state==='up')box.append(node('p',`RX ${rate(p.rx_bps)} · TX ${rate(p.tx_bps)}`+(p.active?' · Saída de internet em uso':''),'net-line'));
+    if(p.note)box.append(node('p',p.note,'net-line'+(p.tone==='good'?'':' alert')));
+    if(p.support&&p.state==='down')box.append(node('p','Suporte: '+p.support,'net-line'));return box;}));
   const host=$('#net-devices'),focused=document.activeElement?.closest('[data-device]')?.dataset.device,problem=new Set(data.incidents.map(i=>i.device_id));
   const rows=data.devices.filter(d=>!filter.value||(filter.value==='problems'?!['online','disabled'].includes(d.status)||problem.has(d.id):d.kind===filter.value));
   const order={offline:0,error:1,stale:2,degraded:3,online:4,unknown:5,disabled:6};rows.sort((a,b)=>order[a.status]-order[b.status]||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));

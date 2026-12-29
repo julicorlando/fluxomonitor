@@ -153,6 +153,8 @@ def clean_sample(raw, now):
     if raw.get('wan') is not None:
         data['wan'] = [{'ip': text(i, 'ip', 45, True), 'remote': text(i, 'remote', 45), 'interface': text(i, 'interface', 120, True),
                         'up': flag(i, 'up') is True, 'active': flag(i, 'active') is True} for i in section(raw, 'wan', list, 200)]
+    if raw.get('present') is not None:
+        data['present'] = [{'mac': text(i, 'mac', 17, True).upper(), 'seen': flag(i, 'seen') is True} for i in section(raw, 'present', list, 500)]
     if raw.get('macs') is not None:
         data['macs'] = {}
         for item in section(raw, 'macs', list, 3000):
@@ -190,7 +192,7 @@ def clean_printer(raw):
 
 def availability_state(checks, protocol=''):
     """Indisponível exige evidência: falha de credencial sozinha não derruba o SLA."""
-    if protocol == 'rdp' and checks['management'] is not None:
+    if protocol in ('rdp', 'presence') and checks['management'] is not None:
         # A server that answers ping without remote desktop is useless to its users.
         return 'up' if checks['management'] else 'down'
     if any(checks.values()):
@@ -306,11 +308,11 @@ def update_live_state(asset, data, public, totals, state, now):
     asset.last_status = {'up': 'degraded' if data['checks']['management'] is False else 'online',
                          'down': 'offline', 'unknown': 'error'}[state]
     # Only the newest reading matters, so addresses stay out of the stored samples.
-    asset.snapshot = {**public, **({'wan': data['wan']} if 'wan' in data else {}), 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
+    asset.snapshot = {**public, **{key: data[key] for key in ('wan', 'present') if key in data}, 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
     close_incident(asset, 'no_data', at)
     if state == 'down':
         asset.failure_streak += 1
-        incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}): {data["error"]}.' if asset.protocol == 'rdp' and data['error']
+        incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}): {data["error"]}.' if asset.protocol in ('rdp', 'presence') and data['error']
                                  else f'{asset.name} ({asset.ip}) não respondeu às verificações de rede.')
         # One failed round is recorded; a message waits for the confirmation.
         if asset.failure_streak >= 2:

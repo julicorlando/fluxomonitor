@@ -57,6 +57,10 @@ Cadastre com **Tipo: Impressora** e protocolo SNMP (v2c ou v3). A coleta usa o p
 
 Um intervalo de 300 segundos basta para impressoras. O agente local precisa ser da versão 1.1.0 ou mais recente.
 
+## Aparelhos que não respondem a ping
+
+Muitos roteadores domésticos ignoram ping e página pela porta WAN. Para eles use o protocolo **Visto pelo MikroTik** e informe o **MAC**: o aparelho fica online enquanto o MikroTik o vê na bridge ou na tabela ARP. Exige um MikroTik com RouterOS API coletado pelo servidor. Uma queda leva cerca de 5 minutos para aparecer, e não há latência nem perda. Se o MikroTik estiver sem coleta, o estado fica desconhecido.
+
 ## Provedores de internet
 
 Em **Provedores** informe o nome e o IP fixo de cada link. A cada coleta do MikroTik (RouterOS API) o GesTi procura esse IP nos endereços do roteador:

@@ -45,13 +45,35 @@ def describe(asset):
             'snmp_auth': asset.snmp_auth, 'snmp_priv': asset.snmp_priv}
 
 
+def normal_mac(value):
+    return str(value or '').strip().upper().replace('-', ':')
+
+
+def read_presence(asset, sample, routers):
+    """O aparelho ignora ping; vale a última leitura do MikroTik que o procura."""
+    checks, mac = sample['checks'], normal_mac(asset.mac)
+    if checks['icmp']:
+        checks['management'] = True
+        return
+    checks.update(icmp=None, packet_loss=None, latency_ms=None)
+    seen = [item['seen'] for r in routers if r.live_status() == 'online' for item in r.snapshot.get('present') or [] if item['mac'] == mac]
+    if not seen:
+        checks['error'] = 'O MikroTik ainda não informou se vê este aparelho; estado desconhecido'
+    else:
+        checks['management'] = any(seen)
+        checks['error'] = '' if any(seen) else 'não aparece no MikroTik nos últimos minutos'
+
+
 class CentralCollector:
     def __init__(self):
         self.reader = reader.Collector({'PING_COUNT': 4}, Memory())
         self.probe = self.reader.probe
+        self.watch = []
 
     def read(self, asset):
         device, problem = describe(asset), ''
+        if asset.protocol == 'ros_api':
+            device['watch'] = self.watch
         try:
             device['credentials'] = credentials_for(asset)
         except (CredentialError, ValueError) as error:
@@ -108,6 +130,7 @@ class CentralCollector:
         for pk in asked.values_list('asset_id', flat=True):
             self.reader.discovered.pop(pk, None)
         started = timezone.now()
+        self.watch = sorted({normal_mac(m) for m in NetworkAsset.objects.filter(enabled=True, protocol='presence').values_list('mac', flat=True) if m})
         with ThreadPoolExecutor(max_workers=8) as pool:
             futures = [(asset, pool.submit(self.read, asset)) for asset in assets]
             samples = []
@@ -117,6 +140,11 @@ class CentralCollector:
                 except Exception as error:
                     # Library errors may carry credentials: only the type is logged.
                     log.error('Coleta de rede interrompida: equipamento %s (%s)', asset.pk, type(error).__name__)
+        if any(a.protocol == 'presence' for a, _ in samples):
+            routers = list(NetworkAsset.objects.filter(enabled=True, protocol='ros_api'))
+            for asset, sample in samples:
+                if asset.protocol == 'presence':
+                    read_presence(asset, sample, routers)
         # Everything silent at once points at the path. The router keeps its own
         # outage; devices behind it are unknown instead of falsely unavailable.
         outside = [(a, s) for a, s in samples if rdp.is_public(a.ip)]

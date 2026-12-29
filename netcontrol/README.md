@@ -57,6 +57,16 @@ Cadastre com **Tipo: Impressora** e protocolo SNMP (v2c ou v3). A coleta usa o p
 
 Um intervalo de 300 segundos basta para impressoras. O agente local precisa ser da versão 1.1.0 ou mais recente.
 
+## Provedores de internet
+
+Em **Provedores** informe o nome e o IP fixo de cada link. A cada coleta do MikroTik (RouterOS API) o GesTi procura esse IP nos endereços do roteador:
+
+- **Conectado**: o IP está em uma interface ativa. "Saída de internet em uso" indica que há rota padrão ativa por ela.
+- **Fora**: o IP já foi visto e sumiu, ou a interface caiu. Abre o incidente **Provedor de internet fora**; o aviso por WhatsApp sai na segunda coleta seguida.
+- **IP não encontrado**: nunca foi visto no roteador; confira o número. Não gera aviso.
+
+O IP precisa estar no próprio MikroTik. Se ele ficar no modem do provedor, use o endereço que o MikroTik recebe do modem. A verificação não detecta provedor conectado mas sem navegação. Se todos os links caírem, o aviso só sai quando a internet voltar; o painel continua acessível pela rede interna.
+
 ## Retenção
 
 Coletas brutas: `NETCONTROL_RAW_DAYS` (padrão 35, mínimo 32). Consolidados por hora e por dia, usados nos relatórios, não são removidos.

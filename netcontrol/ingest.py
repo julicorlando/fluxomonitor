@@ -15,7 +15,7 @@ from flow.services import ZONE
 from .attention import review
 from .availability import rebuild_hours
 from .incidents import close_incident, notify, open_incident
-from . import printers
+from . import printers, providers
 from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, MacTable, NetworkAsset
 
 MAX_SAMPLES = 100
@@ -150,6 +150,9 @@ def clean_sample(raw, now):
             continue
         if re.fullmatch(r'(?:[0-9A-F]{2}:){5}[0-9A-F]{2}', mac):
             data['hosts'][mac] = {'ip': address, **{key: text(item, key, 80) for key in ('name', 'interface', 'platform')}}
+    if raw.get('wan') is not None:
+        data['wan'] = [{'ip': text(i, 'ip', 45, True), 'remote': text(i, 'remote', 45), 'interface': text(i, 'interface', 120, True),
+                        'up': flag(i, 'up') is True, 'active': flag(i, 'active') is True} for i in section(raw, 'wan', list, 200)]
     if raw.get('macs') is not None:
         data['macs'] = {}
         for item in section(raw, 'macs', list, 3000):
@@ -302,7 +305,8 @@ def update_live_state(asset, data, public, totals, state, now):
     asset.last_error = data['error']
     asset.last_status = {'up': 'degraded' if data['checks']['management'] is False else 'online',
                          'down': 'offline', 'unknown': 'error'}[state]
-    asset.snapshot = {**public, 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
+    # Only the newest reading matters, so addresses stay out of the stored samples.
+    asset.snapshot = {**public, **({'wan': data['wan']} if 'wan' in data else {}), 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
     close_incident(asset, 'no_data', at)
     if state == 'down':
         asset.failure_streak += 1
@@ -325,6 +329,8 @@ def update_live_state(asset, data, public, totals, state, now):
         else:
             asset.quality_streak = 0
             close_incident(asset, 'quality', at)
+    if 'wan' in data:
+        providers.update(asset, data['wan'], at, now)
     if 'printer' in data:
         printers.update_incidents(asset, data['printer'], at, now)
     if state == 'up':

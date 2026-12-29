@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from flow.services import ZONE
 
-from . import printers
+from . import printers, providers
 from .attention import issues
 from .availability import percent
 from .models import HourlyStat, Interface, InterfaceDaily, NetworkIncident
@@ -57,6 +57,7 @@ def panel(assets, now=None):
     all_ports = [p for r in rows for p in r['ports']]
     return {
         'devices': rows,
+        'providers': providers.rows(assets, now),
         'summary': {
             'monitored': len(monitored), 'online': sum(r['status'] in ('online', 'degraded') for r in monitored),
             'offline': sum(r['status'] == 'offline' for r in monitored),

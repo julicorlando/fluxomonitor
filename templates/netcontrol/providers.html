@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% load static netcontrol %}
+{% block title %}Provedores de internet · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=isp1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / internet</span><h1>Provedores de internet</h1><p>O GesTi confere no MikroTik se o IP de cada provedor está conectado e avisa quando cai.</p></div><div class="button-row"><a class="button secondary" href="{% url 'netcontrol-dashboard' %}">Voltar ao painel</a>{% if has_router %}<a class="button" href="{% url 'netcontrol-provider-create' %}">Adicionar provedor</a>{% endif %}</div></header>
+{% if not has_router %}<div class="empty-state panel"><strong>Nenhum MikroTik disponível</strong><p>Cadastre um MikroTik com o protocolo RouterOS API para acompanhar os provedores.</p></div>
+{% elif not items %}<div class="empty-state panel"><strong>Nenhum provedor cadastrado</strong><p>Informe o nome e o IP fixo de cada link de internet.</p></div>{% endif %}
+{% for p in items %}<section class="panel"><div class="section-head"><h2>{{ p.name }}</h2><span class="pill {{ p.tone }}">{{ p.label }}</span></div>
+<p>{{ p.ip }}{% if p.port_row %} · {{ p.port_row.name }}{% endif %} · {{ p.router }}{% if p.active %} · Saída de internet em uso{% endif %}</p>
+{% if p.note %}<p class="net-line{% if p.tone != 'good' %} alert{% endif %}">{{ p.note }}</p>{% endif %}{% if p.support %}<p class="net-line">Suporte: {{ p.support }}</p>{% endif %}
+<div class="device-metrics"><div><span>RX agora</span><strong>{{ p.rx_bps|bitrate }}</strong></div><div><span>TX agora</span><strong>{{ p.tx_bps|bitrate }}</strong></div><div><span>Quedas em 30 dias</span><strong>{{ p.outages.count }}</strong>{% if p.outages.count %}<small>{{ p.outages.seconds|elapsed }} fora</small>{% endif %}</div></div>
+{% if p.outages.items %}<details class="section-disclosure"><summary>Últimas quedas</summary><div class="scroll"><table><thead><tr><th>Caiu</th><th>Voltou</th><th>Duração</th></tr></thead><tbody>{% for i in p.outages.items %}<tr><td>{{ i.opened_at|date:'d/m/Y H:i' }}</td><td>{{ i.resolved_at|date:'d/m/Y H:i'|default:'Ainda fora' }}</td><td>{{ i.seconds|elapsed }}</td></tr>{% endfor %}</tbody></table></div></details>{% endif %}
+<div class="button-row"><a class="button secondary small" href="{% url 'netcontrol-provider-edit' p.id %}">Editar</a><form method="post" action="{% url 'netcontrol-provider-delete' p.id %}" data-confirm="Remover este provedor do GesTi? Nada muda no MikroTik.">{% csrf_token %}<button class="danger small">Remover</button></form></div></section>{% endfor %}
+{% endblock %}

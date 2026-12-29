@@ -223,10 +223,31 @@ class InterfaceDaily(models.Model):
         constraints = [models.UniqueConstraint(fields=['interface','day'], name='netcontrol_unique_interface_day')]
 
 
+class Provider(models.Model):
+    """Link de internet: o IP fixo do provedor, procurado no MikroTik a cada coleta."""
+    STATES = [('waiting','Aguardando coleta'),('missing','IP não encontrado'),('up','Conectado'),('down','Fora')]
+    name = models.CharField(max_length=80)
+    router = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='providers')
+    ip = models.GenericIPAddressField(protocol='IPv4')
+    support = models.CharField(max_length=120, blank=True)
+    # Kept when the address disappears: that is how a drop differs from a wrong IP.
+    port = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.SET_NULL, related_name='providers', editable=False)
+    state = models.CharField(max_length=10, choices=STATES, default='waiting', editable=False)
+    active = models.BooleanField(default=False, editable=False)
+    changed_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        ordering = ['name', 'pk']
+        constraints = [models.UniqueConstraint(fields=['router','ip'], name='netcontrol_unique_provider')]
+
+    def __str__(self): return self.name
+
+
 class NetworkIncident(models.Model):
     KINDS = [('offline','Equipamento indisponível'),('port_down','Queda de link'),
              ('quality','Latência ou perda elevada'),('attention','Precisa de atenção'),('no_data','Sem dados da coleta'),
-             ('supply','Suprimento baixo'),('printer','Impressora precisa de atenção')]
+             ('supply','Suprimento baixo'),('printer','Impressora precisa de atenção'),
+             ('provider','Provedor de internet fora')]
     asset = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='incidents')
     interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.CASCADE, related_name='incidents')
     kind = models.CharField(max_length=10, choices=KINDS)

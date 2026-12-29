@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 BATCH = 25
 BATCH_BYTES = 700_000
 DEFAULTS = {'GESTI_URL': '', 'GESTI_TOKEN': '', 'AGENT_DB': 'agent_netcontrol.sqlite3', 'AGENT_LOG': 'agent_netcontrol.log',
@@ -367,6 +367,24 @@ def parse_routeros(resource, health, interfaces, ethernet, rates, leases, logs, 
     return result
 
 
+def parse_wan(addresses, routes, interfaces):
+    """Endereços IP do roteador, com o estado da interface e quais saem para a internet agora."""
+    running = {str(r.get('name', '')): truth(r.get('running')) and not truth(r.get('disabled')) for r in interfaces}
+    paths = [str(r.get(key) or '') for r in routes or [] if truth(r.get('active')) and not truth(r.get('disabled'))
+             for key in ('gateway', 'immediate-gw', 'gateway-status')]
+    result = []
+    for row in addresses:
+        name, address = str(row.get('actual-interface') or row.get('interface') or ''), str(row.get('address', '')).split('/')[0]
+        if not name or not address or truth(row.get('disabled')):
+            continue
+        # The gateway may be the interface itself, "IP%interface" (v7) or "IP reachable via interface" (v6).
+        active = any(part == name or part.endswith('%' + name) or re.search(r'\svia\s+' + re.escape(name) + r'$', part)
+                     for path in paths for part in path.split(','))
+        result.append({'ip': address, 'remote': str(row.get('network', '')), 'interface': name,
+                       'up': running.get(name, False) and not truth(row.get('invalid')), 'active': active})
+    return result[:200]
+
+
 def collect_routeros(device, last_log):
     import librouteros
     from librouteros.exceptions import LibRouterosError
@@ -395,6 +413,9 @@ def collect_routeros(device, last_log):
         leases = read('/ip/dhcp-server/lease/print')
         data = parse_routeros((read('/system/resource/print', required=True) or [{}])[0], read('/system/health/print') or [], interfaces,
                               read('/interface/ethernet/print', '=stats=') or [], rates, leases, read('/log/print') or [], last_log)
+        addresses = read('/ip/address/print')
+        if addresses is not None:
+            data['wan'] = parse_wan(addresses, read('/ip/route/print', '?dst-address=0.0.0.0/0'), interfaces)
         if device.get('discover'):
             data['hosts'] = parse_hosts(read('/ip/arp/print'), leases, read('/ip/neighbor/print'))
             data['macs'] = {str(r.get('mac-address', '')).upper(): str(r.get('on-interface') or r.get('interface') or '')
@@ -747,7 +768,7 @@ class Collector:
             if macs is not None:
                 sample['macs'] = [{'mac': mac, 'port': port[:120]} for mac, port in macs.items() if port][:3000]
             self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
-        for key in ('dhcp', 'printer'):
+        for key in ('dhcp', 'printer', 'wan'):
             if key in data:
                 sample[key] = data[key]
         if data.get('logs'):

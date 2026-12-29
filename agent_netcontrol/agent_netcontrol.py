@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 BATCH = 25
 BATCH_BYTES = 700_000
 DEFAULTS = {'GESTI_URL': '', 'GESTI_TOKEN': '', 'AGENT_DB': 'agent_netcontrol.sqlite3', 'AGENT_LOG': 'agent_netcontrol.log',
@@ -385,6 +385,18 @@ def parse_wan(addresses, routes, interfaces):
     return result[:200]
 
 
+def parse_present(watch, bridge, arp):
+    """{MAC: visto agora?} para aparelhos que não respondem a ping."""
+    # The bridge forgets a silent device after about five minutes.
+    talking = {str(r.get('mac-address', '')).upper() for r in bridge or [] if not truth(r.get('local'))}
+    for row in arp or []:
+        state = str(row.get('status', ''))
+        # Version 6 has no status: a complete entry may be old, so it only counts without a bridge.
+        if state == 'reachable' or not state and bridge is None and truth(row.get('complete')) and truth(row.get('dynamic')):
+            talking.add(str(row.get('mac-address', '')).upper())
+    return {mac: mac in talking for mac in watch}
+
+
 def collect_routeros(device, last_log):
     import librouteros
     from librouteros.exceptions import LibRouterosError
@@ -416,10 +428,15 @@ def collect_routeros(device, last_log):
         addresses = read('/ip/address/print')
         if addresses is not None:
             data['wan'] = parse_wan(addresses, read('/ip/route/print', '?dst-address=0.0.0.0/0'), interfaces)
+        bridge = read('/interface/bridge/host/print') if device.get('watch') or device.get('discover') else None
+        if device.get('watch'):
+            arp = read('/ip/arp/print')
+            if bridge is not None or arp is not None:
+                data['present'] = [{'mac': mac, 'seen': seen} for mac, seen in parse_present(device['watch'], bridge, arp).items()]
         if device.get('discover'):
             data['hosts'] = parse_hosts(read('/ip/arp/print'), leases, read('/ip/neighbor/print'))
             data['macs'] = {str(r.get('mac-address', '')).upper(): str(r.get('on-interface') or r.get('interface') or '')
-                            for r in read('/interface/bridge/host/print') or [] if not truth(r.get('local'))}
+                            for r in bridge or [] if not truth(r.get('local'))}
         return data
     except (LibRouterosError, OSError, UnicodeError) as error:
         raise AgentError(f'API MikroTik não respondeu ou recusou o acesso ({type(error).__name__})') from None
@@ -768,7 +785,7 @@ class Collector:
             if macs is not None:
                 sample['macs'] = [{'mac': mac, 'port': port[:120]} for mac, port in macs.items() if port][:3000]
             self.discovered[device['id']] = time.monotonic() + DISCOVER_SECONDS
-        for key in ('dhcp', 'printer', 'wan'):
+        for key in ('dhcp', 'printer', 'wan', 'present'):
             if key in data:
                 sample[key] = data[key]
         if data.get('logs'):

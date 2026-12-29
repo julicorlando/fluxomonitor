@@ -1,3 +1,4 @@
+import re
 import ipaddress
 
 from django import forms
@@ -98,6 +99,11 @@ class NetworkAssetForm(forms.ModelForm):
             self.add_error('service_ports', 'Disponível com HTTP / ICMP e coleta pelo servidor GesTi.')
         if not central and protocol == 'rdp':
             self.add_error('collection_mode', 'A Área de Trabalho Remota é verificada pelo servidor GesTi.')
+        if protocol == 'presence':
+            if not central:
+                self.add_error('collection_mode', 'Este modo usa o MikroTik lido pelo servidor GesTi.')
+            if not re.fullmatch(r'(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}', data.get('mac', '').strip()):
+                self.add_error('mac', 'Informe o MAC: é por ele que o MikroTik reconhece o aparelho. Ex.: 40:ED:00:00:00:00')
         # Credentials and management protocols never leave the internal network.
         if data.get('ip') and is_public(data['ip']) and protocol not in ('rdp', 'http_icmp', 'none'):
             self.add_error('ip', 'Endereço público aceita somente Área de Trabalho Remota (RDP) ou HTTP / ICMP.')

@@ -15,7 +15,8 @@ class Site(models.Model):
 
 class NetworkAsset(models.Model):
     KINDS = [('router','Roteador/MikroTik'),('switch','Switch'),('ap','Access Point'),('camera','Câmera IP'),('printer','Impressora'),('nvr','NVR'),('server','Servidor'),('other','Outro')]
-    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7'),('ros_api','RouterOS API (8728/8729)'),('snmpv3','SNMP v3'),('http_icmp','HTTP / ICMP'),('rdp','Área de Trabalho Remota (RDP)')]
+    PROTOCOLS = [('none','Sem coleta'),('snmp','SNMP v2c'),('routeros','RouterOS REST v7'),('ros_api','RouterOS API (8728/8729)'),('snmpv3','SNMP v3'),('http_icmp','HTTP / ICMP'),('rdp','Área de Trabalho Remota (RDP)'),
+                 ('presence','Visto pelo MikroTik (não responde a ping)')]
     MODES = [('central','Servidor GesTi (exige rota até o equipamento)'),('agent','Agente coletor local')]
     CRITICALITIES = [('critical','Crítica'),('high','Alta'),('normal','Normal'),('low','Baixa')]
     SNMP_AUTH = [('','Sem autenticação'),('MD5','MD5'),('SHA','SHA-1'),('SHA256','SHA-256'),('SHA512','SHA-512')]

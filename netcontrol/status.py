@@ -11,9 +11,10 @@ from . import printers, providers
 from .attention import issues
 from .availability import percent
 from .models import HourlyStat, Interface, InterfaceDaily, NetworkIncident
+from .schedule import relevant
 
 STATUS_LABELS = {'online': 'Online', 'degraded': 'Online · coleta falhou', 'offline': 'Offline', 'error': 'Falha na consulta',
-                 'stale': 'Sem dados recentes', 'unknown': 'Aguardando coleta', 'disabled': 'Coleta desativada'}
+                 'stale': 'Sem dados recentes', 'unknown': 'Aguardando coleta', 'disabled': 'Coleta desativada', 'closed': 'Fora do horário'}
 
 
 def panel(assets, now=None):
@@ -26,7 +27,7 @@ def panel(assets, now=None):
     today = {d.interface_id: d for d in InterfaceDaily.objects.filter(interface__asset__in=ids, day=now.astimezone(ZONE).date())}
     day = {row['asset_id']: row for row in HourlyStat.objects.filter(asset__in=ids, hour__gt=now - timedelta(hours=24))
            .values('asset_id').annotate(up=Sum('up_seconds'), down=Sum('down_seconds'))}
-    incidents = list(NetworkIncident.objects.filter(asset__in=ids, resolved_at__isnull=True).select_related('asset__company', 'interface')[:50])
+    incidents = relevant(NetworkIncident.objects.filter(asset__in=ids, resolved_at__isnull=True).select_related('asset__company', 'interface')[:50], now)
     rows = []
     for asset in assets:
         state = asset.live_status(now)

@@ -61,6 +61,18 @@ Um intervalo de 300 segundos basta para impressoras. O agente local precisa ser 
 
 Muitos roteadores domésticos ignoram ping e página pela porta WAN. Para eles use o protocolo **Visto pelo MikroTik** e informe o **MAC**: o aparelho fica online enquanto o MikroTik o vê na bridge ou na tabela ARP. Exige um MikroTik com RouterOS API coletado pelo servidor. Uma queda leva cerca de 5 minutos para aparecer, e não há latência nem perda. Se o MikroTik estiver sem coleta, o estado fica desconhecido.
 
+## Relatório para o síndico
+
+Em **Relatórios de rede > Relatório para o síndico**: escolha o período, escreva os serviços realizados e as solicitações, marque falsos alertas e gere o PDF. O texto digitado não fica gravado. Falso alerta sai da conta por inteiro (nem funcionando, nem parado) e o PDF informa quantos foram desconsiderados. Páginas impressas dependem das coletas guardadas (`NETCONTROL_RAW_DAYS`).
+
+## Horário de funcionamento
+
+Na edição do equipamento, informe quando ele deve estar ligado (ex.: PDV de segunda a sábado 09:00–23:00 e domingo 12:00–21:00). Fora do horário ele aparece como "Fora do horário", não abre ocorrência, não avisa e não entra na disponibilidade. Ao salvar, as horas com coletas guardadas são recalculadas.
+
+## Conexões automáticas
+
+A cada leitura das tabelas de MAC (MikroTik e switches por SNMP), cada equipamento é ligado à porta em que aparece. Sozinho na porta: "Detectada automaticamente". Com outros aparelhos na mesma porta: "Suposta", pois há algo no meio do caminho. Conexão cadastrada ou editada por uma pessoa tem prioridade. Remover uma conexão automática desliga a detecção naquele equipamento. Roteadores e switches entre si continuam manuais; cadastrar essas ligações melhora a detecção.
+
 ## Provedores de internet
 
 Em **Provedores** informe o nome e o IP fixo de cada link. A cada coleta do MikroTik (RouterOS API) o GesTi procura esse IP nos endereços do roteador:

@@ -6,11 +6,13 @@ separado, como cobertura, para que uma queda do agente não distorça o SLA.
 """
 from datetime import datetime, time, timedelta, timezone as dt_timezone
 
+from django.db import transaction
 from django.utils import timezone
 
 from flow.services import ZONE
 
-from .models import DeviceSample, HourlyStat
+from .models import DeviceSample, HourlyStat, NetworkAsset
+from .schedule import seconds as working_seconds
 
 HOUR = timedelta(hours=1)
 
@@ -29,8 +31,32 @@ def rebuild_hours(asset, stamps, now=None):
         while hour <= stamp + tolerance:
             hours.setdefault(hour, HourlyStat(asset=asset, hour=hour))
             hour += HOUR
+    consolidate(asset, hours, now)
+
+
+def rebuild_all(asset_id, now=None):
+    """Refaz as horas que ainda têm coletas guardadas, após mudar o horário de funcionamento."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        asset = NetworkAsset.objects.select_for_update().get(pk=asset_id)
+        first = DeviceSample.objects.filter(asset=asset).order_by('collected_at').values_list('collected_at', flat=True).first()
+        if not first:
+            return
+        hour = floor_hour(first)
+        if HourlyStat.objects.filter(asset=asset, hour__lt=hour).exists():
+            hour += HOUR  # Older samples were pruned: this hour may be incomplete.
+        HourlyStat.objects.filter(asset=asset, hour__gte=hour).update(up_seconds=0, down_seconds=0)
+        hours = {}
+        while hour <= now:
+            hours[hour] = HourlyStat(asset=asset, hour=hour)
+            hour += HOUR
+        consolidate(asset, hours, now)
+
+
+def consolidate(asset, hours, now):
     if not hours:
         return
+    tolerance = asset.tolerance
     rows = list(DeviceSample.objects.filter(asset=asset, collected_at__gte=min(hours) - tolerance,
                 collected_at__lt=max(hours) + HOUR + tolerance).order_by('collected_at', 'pk')
                 .values_list('collected_at', 'state', 'latency_ms', 'packet_loss', 'rx_bps', 'tx_bps'))
@@ -56,7 +82,7 @@ def rebuild_hours(asset, stamps, now=None):
         hour = floor_hour(start)
         while hour < end:
             stat = hours.get(hour)
-            seconds = (min(end, hour + HOUR) - max(start, hour)).total_seconds()
+            seconds = working_seconds(asset, max(start, hour), min(end, hour + HOUR))
             if stat and seconds > 0:
                 if state == 'up':
                     stat.up_seconds += seconds

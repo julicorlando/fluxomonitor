@@ -4,7 +4,7 @@ const params=new URLSearchParams(location.search),company=$('#net-company'),filt
 company.value=params.get('company')||'';filter.value=params.get('show')||'';
 if(company.selectedIndex<0)company.value='';if(filter.selectedIndex<0)filter.value='';
 let paused=false,controller=null,serial=0,last=null;
-const TONE={online:'good',degraded:'warn',offline:'bad',error:'warn',stale:'warn',unknown:'',disabled:''};
+const TONE={online:'good',degraded:'warn',offline:'bad',error:'warn',stale:'warn',unknown:'',disabled:'',closed:''};
 const decimal=(n,d=1)=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:d});
 const time=s=>new Date(s).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function rate(v){if(v===null||v===undefined)return '—';for(const [size,unit] of [[1e9,'Gbps'],[1e6,'Mbps'],[1e3,'kbps']])if(v>=size)return decimal(v/size)+' '+unit;return v+' bps';}
@@ -68,8 +68,8 @@ function render(data){
     if(p.note)box.append(node('p',p.note,'net-line'+(p.tone==='good'?'':' alert')));
     if(p.support&&p.state==='down')box.append(node('p','Suporte: '+p.support,'net-line'));return box;}));
   const host=$('#net-devices'),focused=document.activeElement?.closest('[data-device]')?.dataset.device,problem=new Set(data.incidents.map(i=>i.device_id));
-  const rows=data.devices.filter(d=>!filter.value||(filter.value==='problems'?!['online','disabled'].includes(d.status)||problem.has(d.id):d.kind===filter.value));
-  const order={offline:0,error:1,stale:2,degraded:3,online:4,unknown:5,disabled:6};rows.sort((a,b)=>order[a.status]-order[b.status]||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
+  const rows=data.devices.filter(d=>!filter.value||(filter.value==='problems'?!['online','disabled','closed'].includes(d.status)||problem.has(d.id):d.kind===filter.value));
+  const order={offline:0,error:1,stale:2,degraded:3,online:4,unknown:5,closed:6,disabled:7};rows.sort((a,b)=>order[a.status]-order[b.status]||a.name.localeCompare(b.name,'pt-BR',{numeric:true}));
   host.replaceChildren(...rows.map(card));if(!rows.length)host.append(node('div',filter.value==='problems'?'Nenhum equipamento com problema.':'Nenhum equipamento para este filtro.','empty-state panel'));
   if(focused)host.querySelector(`[data-device="${focused}"] a`)?.focus();
   $('#net-updated').textContent='Última consulta: '+new Date(data.updated_at).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'});}

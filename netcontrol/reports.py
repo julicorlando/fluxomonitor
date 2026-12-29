@@ -15,6 +15,7 @@ from flow.services import ZONE
 from . import access
 from .availability import day_bounds, percent
 from .models import HourlyStat, InterfaceDaily, NetworkIncident
+from .schedule import relevant, seconds
 
 MAX_DAYS = 93
 
@@ -37,6 +38,12 @@ def rate(bps):
     return f'{bps} bps'
 
 
+def clip(item, begin, limit):
+    """Duração da ocorrência no período; nas quedas, só dentro do horário de funcionamento."""
+    start, end = max(item.opened_at, begin), min(item.resolved_at or limit, limit)
+    return seconds(item.asset, start, end) if item.kind == 'offline' else max(0, (end - start).total_seconds())
+
+
 def build(assets, start, end, now=None):
     now = now or timezone.now()
     begin, finish = day_bounds(start, end)
@@ -55,11 +62,11 @@ def build(assets, start, end, now=None):
         by_day[local.date()][0] += stat.up_seconds
         by_day[local.date()][1] += stat.down_seconds
         by_hour[local.hour] += stat.down_seconds
-    incidents = list(NetworkIncident.objects.filter(asset__in=ids, opened_at__lt=limit).filter(
-        Q(resolved_at__isnull=True) | Q(resolved_at__gt=begin)).select_related('asset__company', 'interface').order_by('-opened_at', '-pk'))
+    incidents = relevant(NetworkIncident.objects.filter(asset__in=ids, opened_at__lt=limit).filter(
+        Q(resolved_at__isnull=True) | Q(resolved_at__gt=begin)).select_related('asset__company', 'interface').order_by('-opened_at', '-pk'), now)
     outages, falls_by_hour = defaultdict(list), [0] * 24
     for item in incidents:
-        item.clipped = max(0, (min(item.resolved_at or limit, limit) - max(item.opened_at, begin)).total_seconds())
+        item.clipped = clip(item, begin, limit)
         item.duration = duration(item.clipped)
         if item.kind == 'offline':
             outages[item.asset_id].append(item)
@@ -80,7 +87,7 @@ def build(assets, start, end, now=None):
         stats = per_asset[asset.pk]
         up, down = sum(s.up_seconds for s in stats), sum(s.down_seconds for s in stats)
         since = max(begin, first[asset.pk]) if asset.pk in first else None
-        expected = max(0, (limit - since).total_seconds()) if since else 0
+        expected = seconds(asset, since, limit) if since else 0
         falls = outages[asset.pk]
         solved = [i.clipped for i in falls if i.resolved_at and i.resolved_at <= limit]
         latency_n = sum(s.latency_count for s in stats)

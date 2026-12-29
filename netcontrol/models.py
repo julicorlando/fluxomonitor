@@ -43,6 +43,12 @@ class NetworkAsset(models.Model):
     expected_interval = models.PositiveIntegerField(default=60, validators=[MinValueValidator(30), MaxValueValidator(3600)])
     latency_alert_ms = models.PositiveIntegerField(default=100, validators=[MaxValueValidator(60000)])
     sla_target = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('99.50'), validators=[MinValueValidator(0), MaxValueValidator(100)])
+    auto_link = models.BooleanField(default=True)
+    # Empty means the device must be on all day; see netcontrol.schedule.
+    work_open = models.TimeField(null=True, blank=True)
+    work_close = models.TimeField(null=True, blank=True)
+    sunday_open = models.TimeField(null=True, blank=True)
+    sunday_close = models.TimeField(null=True, blank=True)
     snmp_auth = models.CharField(max_length=10, choices=SNMP_AUTH, blank=True)
     snmp_priv = models.CharField(max_length=10, choices=SNMP_PRIV, blank=True)
     # Ciphertext only (netcontrol.crypto). Never rendered, logged or audited.
@@ -67,6 +73,10 @@ class NetworkAsset(models.Model):
     def __str__(self): return self.name
     class Meta:
         ordering = ['site__name','name']
+
+    @property
+    def has_schedule(self):
+        return bool(self.work_open and self.work_close)
 
     @property
     def tolerance(self):
@@ -124,13 +134,15 @@ class Interface(models.Model):
     def __str__(self): return f'{self.asset}: {self.name}'
 
 class NetworkLink(models.Model):
-    EVIDENCE = [('manual','Cadastrada manualmente'),('lldp','Informada pelo equipamento (LLDP)'),('inferred','Suposta, falta conferir')]
+    EVIDENCE = [('manual','Cadastrada manualmente'),('lldp','Informada pelo equipamento (LLDP)'),('detected','Detectada automaticamente'),('inferred','Suposta, falta conferir')]
     source = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='links_out')
     target = models.ForeignKey(NetworkAsset, on_delete=models.CASCADE, related_name='links_in')
     source_interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.SET_NULL)
     target_interface = models.ForeignKey(Interface, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     evidence = models.CharField(max_length=20, choices=EVIDENCE, default='manual')
     notes = models.CharField(max_length=180, blank=True)
+    # Owned by netcontrol.autolink; becomes manual when a person edits it.
+    automatic = models.BooleanField(default=False)
     class Meta:
         verbose_name = 'conexão de rede'
         verbose_name_plural = 'conexões de rede'

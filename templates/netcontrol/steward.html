@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load static l10n %}
+{% block title %}Relatório para o síndico · GesTi{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'netcontrol/netcontrol.css' %}?v=isp1">{% endblock %}
+{% block content %}
+<header class="page-heading"><div><span class="eyebrow">Infraestrutura / relatórios</span><h1>Relatório para o síndico</h1><p>PDF em linguagem simples, com o resumo da TI, pontos de atenção e espaço para assinatura.</p></div><a class="button secondary small" href="{% url 'netcontrol-reports' %}">Relatório técnico</a></header>
+<p class="button-row noprint">{% for name, a, b in periods %}<a class="button secondary small" href="?start={{ a|date:'Y-m-d' }}&amp;end={{ b|date:'Y-m-d' }}">{{ name }}</a>{% endfor %}</p>
+{% if form.errors %}<div class="notice danger" role="alert">{% if form.non_field_errors %}{{ form.non_field_errors }}{% else %}Revise os campos indicados.{% endif %}</div>{% endif %}
+<form method="post" novalidate>{% csrf_token %}
+<section class="panel"><h2>Período e destinatário</h2><div class="net-form">{% for field in form %}{% if field.name != 'done' and field.name != 'requests' %}<div{% if field.name == 'tickets' %} class="check"{% endif %}>{% if field.name == 'tickets' %}<label>{{ field }} {{ field.label }}</label>{% else %}{{ field.label_tag }}{{ field }}{% endif %}{{ field.errors }}</div>{% endif %}{% endfor %}</div></section>
+<section class="panel"><h2>Texto do relatório (opcional)</h2><div class="net-form">{% for field in form %}{% if field.name == 'done' or field.name == 'requests' %}<div>{{ field.label_tag }}{{ field }}<span class="helptext">{{ field.help_text }}</span>{{ field.errors }}</div>{% endif %}{% endfor %}</div></section>
+<section class="panel"><div class="section-head"><h2>Paradas de {{ period.0|date:'d/m/Y' }} a {{ period.1|date:'d/m/Y' }}</h2><button class="secondary small" name="refresh" value="1">Atualizar lista</button></div>
+<p>Marque só o que foi falso alerta do monitoramento, com o equipamento funcionando. O PDF informa quantas ocorrências foram desconsideradas.</p>
+<div class="scroll"><table><thead><tr><th>Falso alerta</th><th>Início</th><th>O que parou</th><th>Duração no período</th></tr></thead><tbody>
+{% for i in events %}{% with key=i.pk|unlocalize %}<tr><td><input type="checkbox" name="ignore" value="{{ key }}" {% if key in marked %}checked{% endif %} aria-label="Falso alerta: {{ i.title }}, {{ i.opened_at|date:'d/m H:i' }}"></td><td>{{ i.opened_at|date:'d/m/Y H:i' }}</td><td>{{ i.title }}</td><td>{{ i.duration }}{% if not i.resolved_at %} (em aberto){% endif %}</td></tr>{% endwith %}
+{% empty %}<tr><td colspan="4">Nenhuma parada registrada neste período.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="button-row"><button name="pdf" value="1">Gerar PDF</button></div></form>
+{% endblock %}

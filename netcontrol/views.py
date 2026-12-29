@@ -15,10 +15,11 @@ from django.views.decorators.http import require_POST
 
 from flow.models import ApiKey
 
-from . import access, printers
+from . import access, printers, schedule
 from .attention import issues
 from .audit import record
-from .discovery import origin_of
+from .availability import rebuild_all
+from .discovery import origin_of, places_of
 from .forms import AgentForm, NetworkAssetForm
 from .links import link_rows, neighbours
 from .models import CollectorAgent
@@ -58,8 +59,9 @@ def devices(request):
     company = request.GET.get('company', '')
     if company:
         items = items.filter(company__code=company)
-    now = timezone.now()
-    rows = [{'asset': a, 'status': a.live_status(now), 'label': STATUS_LABELS.get(a.live_status(now), a.last_status)} for a in items]
+    now, items = timezone.now(), list(items)
+    places = places_of(items, access.visible_assets(request.user))
+    rows = [{'asset': a, 'place': places.get(a.pk), 'status': a.live_status(now), 'label': STATUS_LABELS.get(a.live_status(now), a.last_status)} for a in items]
     return render(request, 'netcontrol/devices.html', {'rows': rows, 'companies': access.companies(request.user), 'company': company})
 
 
@@ -71,14 +73,18 @@ def device_form(request, pk=None):
     asset = get_object_or_404(access.visible_assets(request.user), pk=pk) if pk else None
     form = NetworkAssetForm(request.POST or None, instance=asset, user=request.user, initial={} if asset else suggested(request.GET))
     if request.method == 'POST' and form.is_valid():
+        existed = form.instance.pk
         asset = form.save()
+        if existed and set(form.changed_data) & set(schedule.FIELDS):
+            rebuild_all(asset.pk)
         messages.success(request, f'Equipamento “{asset.name}” salvo.')
         return redirect('netcontrol-device', asset.pk)
     groups = [
         ('Identificação', 'Como o equipamento aparece no painel e nos relatórios.',
          ('name', 'kind', 'company', 'location', 'criticality', 'site', 'manufacturer', 'model', 'patrimony', 'mac')),
         ('Rede e coleta', 'As consultas são somente leitura.',
-         ('ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'service_ports', 'expected_interval', 'latency_alert_ms', 'sla_target', 'enabled')),
+         ('ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'service_ports', 'expected_interval', 'latency_alert_ms', 'sla_target', 'enabled', 'auto_link')),
+        ('Horário de funcionamento', 'Fora do horário, o equipamento desligado não conta como parada nem gera aviso. Deixe tudo vazio para cobrar 24 horas.', schedule.FIELDS),
         ('Credencial de leitura', 'Guardada de forma cifrada. Depois de salva, não é exibida novamente.',
          ('username', 'verify_tls', 'snmp_auth', 'snmp_priv', 'password', 'community', 'auth_key', 'priv_key', 'credential_env', 'clear_secret')),
     ]
@@ -139,7 +145,7 @@ def device_detail(request, pk):
         'host': asset.host_data(), 'issues': issues(asset) if status in ('online', 'degraded') else [],
         'place': origin_of(asset, access.visible_assets(request.user)),
         'ports': ports, 'logs': asset.logs.all()[:50],
-        'incidents': asset.incidents.select_related('interface')[:30]})
+        'incidents': schedule.relevant(asset.incidents.select_related('interface', 'asset')[:30], timezone.now())})
 
 
 @login_required

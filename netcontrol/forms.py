@@ -9,6 +9,7 @@ from . import access
 from .credentials import CREDENTIAL_ENV
 from .models import CollectorAgent, NetworkAsset
 from .rdp import is_public
+from .schedule import FIELDS as SCHEDULE
 
 def private_address(value):
     address = ipaddress.ip_address(value)
@@ -32,7 +33,7 @@ class NetworkAssetForm(forms.ModelForm):
         model = NetworkAsset
         fields = ('name', 'kind', 'company', 'location', 'criticality', 'site', 'manufacturer', 'model', 'patrimony', 'mac',
                   'ip', 'collection_mode', 'protocol', 'port', 'web_port', 'web_https', 'service_ports', 'expected_interval',
-                  'latency_alert_ms', 'sla_target', 'enabled',
+                  'latency_alert_ms', 'sla_target', 'enabled', 'auto_link', *SCHEDULE,
                   'username', 'verify_tls', 'snmp_auth', 'snmp_priv', 'credential_env')
         labels = {
             'name': 'Nome', 'kind': 'Tipo', 'company': 'Empresa', 'location': 'Local físico', 'criticality': 'Criticidade',
@@ -43,9 +44,13 @@ class NetworkAssetForm(forms.ModelForm):
             'expected_interval': 'Intervalo esperado de coleta (segundos)', 'latency_alert_ms': 'Alertar latência a partir de (ms)',
             'sla_target': 'Meta de disponibilidade (%)', 'enabled': 'Monitoramento ativo', 'username': 'Usuário de leitura',
             'verify_tls': 'Exigir certificado válido na API', 'snmp_auth': 'Autenticação SNMPv3', 'snmp_priv': 'Criptografia SNMPv3',
+            'auto_link': 'Detectar a porta e criar a conexão sozinho',
+            'work_open': 'Segunda a sábado: liga às', 'work_close': 'Segunda a sábado: desliga às',
+            'sunday_open': 'Domingo: liga às', 'sunday_close': 'Domingo: desliga às',
             'credential_env': 'Variável de ambiente (alternativa do coletor central)',
         }
         help_texts = {
+            'sunday_close': 'Domingo vazio, com o resto preenchido, significa fechado.',
             'port': 'Vazio usa o padrão: 8728 na API MikroTik, 161 no SNMP, 3389 no RDP. Informe 8729 para a API com TLS.',
             'web_port': 'Ex.: 80 ou 443. Vazio não verifica a página.',
             'service_ports': 'Ex.: 554 (vídeo da câmera), 8000. Até 5, separadas por vírgula. Avisa se uma delas parar de responder.',
@@ -54,6 +59,7 @@ class NetworkAssetForm(forms.ModelForm):
             'credential_env': 'Nome da variável, não o segredo. Prefixos aceitos: NETCONTROL_ e CRED_.',
         }
         widgets = {
+            **{name: forms.TimeInput(attrs={'type': 'time'}, format='%H:%M') for name in SCHEDULE},
             'name': forms.TextInput(attrs={'placeholder': 'Ex.: Switch principal - Bloco A'}),
             'ip': forms.TextInput(attrs={'placeholder': '192.168.0.1'}),
             'location': forms.TextInput(attrs={'placeholder': 'Prédio, andar, sala ou rack'}),
@@ -92,6 +98,14 @@ class NetworkAssetForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        for opens, closes in (SCHEDULE[:2], SCHEDULE[2:]):
+            start, end = data.get(opens), data.get(closes)
+            if bool(start) != bool(end):
+                self.add_error(closes if start else opens, 'Informe os dois horários.')
+            elif start and start >= end:
+                self.add_error(closes, 'Deve ser depois do horário de ligar. Para meia-noite, use 23:59.')
+        if data.get('sunday_open') and not data.get('work_open'):
+            self.add_error('work_open', 'Informe também o horário de segunda a sábado.')
         protocol, central = data.get('protocol'), data.get('collection_mode') == 'central'
         if not central and protocol == 'routeros':
             self.add_error('protocol', 'RouterOS REST é coletado pelo servidor. No agente local use RouterOS API.')

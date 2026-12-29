@@ -47,12 +47,15 @@ def guess(host, maker):
     return next((kind for kind, pattern in RULES if re.search(pattern, text)), 'other')
 
 
+def uplink_ports():
+    links = NetworkLink.objects.filter(source__kind__in=('router', 'switch'), target__kind__in=('router', 'switch')).select_related('source_interface', 'target_interface')
+    return {(p.asset_id, p.name) for link in links for p in (link.source_interface, link.target_interface) if p}
+
+
 def origins(assets):
     """{MAC: porta de origem}. Vence a porta com menos MACs, fora as que ligam roteador e switches."""
     tables = MacTable.objects.filter(asset__in=assets.order_by().values('pk'), read_at__gte=timezone.now() - timedelta(hours=1)).select_related('asset')
-    links = NetworkLink.objects.filter(source__kind__in=('router', 'switch'), target__kind__in=('router', 'switch')).select_related('source_interface', 'target_interface')
-    uplinks = {(p.asset_id, p.name) for link in links for p in (link.source_interface, link.target_interface) if p}
-    found = {}
+    uplinks, found = uplink_ports(), {}
     for table in tables:
         crowd = Counter(table.macs.values())
         for mac, port in table.macs.items():
@@ -71,6 +74,21 @@ def origin_of(asset, assets):
     seen = DiscoveredHost.objects.filter(asset__in=assets.order_by().values('pk'), ip=asset.ip).order_by('-last_seen').first()
     mac = seen.mac if seen else asset.mac.upper().replace('-', ':')
     return origins(assets).get(mac) if mac else None
+
+
+def macs_of(items, assets):
+    """{id do equipamento: MAC}: o visto pelo roteador no IP dele ou, na falta, o do cadastro."""
+    seen = {}
+    for ip, mac in DiscoveredHost.objects.filter(asset__in=assets.order_by().values('pk'), ip__in=[a.ip for a in items if a.ip]).order_by('last_seen').values_list('ip', 'mac'):
+        seen[ip] = mac
+    macs = {a.pk: seen.get(a.ip) or a.mac.upper().replace('-', ':') for a in items if a.kind not in ('router', 'switch') and a.ip}
+    return {pk: mac for pk, mac in macs.items() if mac}
+
+
+def places_of(items, assets):
+    """{id do equipamento: porta de origem} para uma lista, com uma única leitura das tabelas."""
+    found, macs = origins(assets), macs_of(items, assets)
+    return {pk: found[mac] for pk, mac in macs.items() if mac in found}
 
 
 def request_search(assets):

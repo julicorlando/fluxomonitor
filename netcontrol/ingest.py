@@ -14,8 +14,8 @@ from flow.services import ZONE
 
 from .attention import review
 from .availability import rebuild_hours
-from .incidents import close_incident, notify, open_incident
-from . import printers, providers
+from .incidents import close_incident, current, notify, open_incident
+from . import printers, providers, schedule
 from .models import DeviceLog, DeviceSample, DiscoveredHost, Interface, InterfaceDaily, MacTable, NetworkAsset
 
 MAX_SAMPLES = 100
@@ -301,6 +301,12 @@ def save_interfaces(asset, items, at, latest, now):
         asset.interfaces.exclude(index__in=reported).exclude(status='unknown').update(status='unknown', rx_bps=None, tx_bps=None)
 
 
+def end_at_closing(asset, kind, at):
+    item = current(asset, kind)
+    if item:
+        close_incident(asset, kind, min(at, schedule.closing(asset, item.opened_at)) if asset.has_schedule else at)
+
+
 def update_live_state(asset, data, public, totals, state, now):
     at = data['collected_at']
     asset.last_checked = at
@@ -310,7 +316,12 @@ def update_live_state(asset, data, public, totals, state, now):
     # Only the newest reading matters, so addresses stay out of the stored samples.
     asset.snapshot = {**public, **{key: data[key] for key in ('wan', 'present') if key in data}, 'latency_ms': data['latency_ms'], 'packet_loss': data['packet_loss'], **totals}
     close_incident(asset, 'no_data', at)
-    if state == 'down':
+    if state == 'down' and not schedule.is_open(asset, at):
+        # Switched off after hours: nothing to report, and what was open ends with the working day.
+        asset.last_status, asset.last_error, asset.failure_streak, asset.quality_streak = 'closed', '', 0, 0
+        for kind in ('offline', 'quality', 'attention'):
+            end_at_closing(asset, kind, at)
+    elif state == 'down':
         asset.failure_streak += 1
         incident = open_incident(asset, 'offline', at, f'{asset.name} ({asset.ip}): {data["error"]}.' if asset.protocol in ('rdp', 'presence') and data['error']
                                  else f'{asset.name} ({asset.ip}) não respondeu às verificações de rede.')
@@ -319,7 +330,7 @@ def update_live_state(asset, data, public, totals, state, now):
             notify(asset, 'offline', at, now, f'{incident.detail} Sem resposta desde {incident.opened_at.astimezone(ZONE):%d/%m/%Y %H:%M} (Brasília).')
     elif state == 'up':
         asset.failure_streak = 0
-        close_incident(asset, 'offline', at)
+        end_at_closing(asset, 'offline', at)
         slow = bool(asset.latency_alert_ms and (data['latency_ms'] or 0) >= asset.latency_alert_ms)
         lossy = (data['packet_loss'] or 0) >= LOSS_LIMIT and data['checks']['icmp'] is not False
         if slow or lossy:
@@ -345,3 +356,6 @@ def finish_batch(stamps, now=None):
     for asset_id in sorted(stamps):
         with transaction.atomic():
             rebuild_hours(NetworkAsset.objects.select_for_update().get(pk=asset_id), stamps[asset_id], now)
+    if MacTable.objects.filter(asset__in=list(stamps), read_at__gte=(now or timezone.now()) - FUTURE).exists():
+        from .autolink import safe_sync
+        safe_sync()

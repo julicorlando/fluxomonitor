@@ -14,8 +14,8 @@ from .models import Interface, NetworkLink
 
 editor = user_passes_test(access.can_edit)
 SIDES = ('source', 'target')
-STATES = {'up': 'Ativa', 'down': 'Sem link', 'offline': 'Equipamento offline', 'stale': 'Sem dados recentes', 'unknown': 'Informe as portas'}
-ORDER = ['offline', 'down', 'stale', 'unknown', 'up']
+STATES = {'up': 'Ativa', 'down': 'Sem link', 'offline': 'Equipamento offline', 'closed': 'Fora do horário', 'stale': 'Sem dados recentes', 'unknown': 'Informe as portas'}
+ORDER = ['offline', 'down', 'stale', 'unknown', 'closed', 'up']
 RESPONDING = ('online', 'degraded')
 
 
@@ -33,6 +33,8 @@ def describe(link, now):
     fresh = [p for p, s in zip(ports, status) if p and s in RESPONDING]
     if 'offline' in status:
         state = 'offline'
+    elif 'closed' in status:
+        state = 'closed'
     elif any(p.status == 'offline' for p in fresh):
         state = 'down'
     elif any(p.status == 'online' for p in fresh):
@@ -65,7 +67,7 @@ def link_rows(assets, now=None):
 def neighbours(asset, assets):
     """{id da porta: equipamento na outra ponta} para a página do equipamento."""
     found = {}
-    for link in visible_links(assets).filter(Q(source=asset) | Q(target=asset)):
+    for link in visible_links(assets).filter(Q(source=asset) | Q(target=asset)).order_by('-automatic', '-evidence', 'pk'):
         if link.source_id == asset.pk and link.source_interface_id:
             found[link.source_interface_id] = link.target
         if link.target_id == asset.pk and link.target_interface_id:
@@ -95,11 +97,15 @@ class LinkForm(forms.ModelForm):
             field.queryset = ports.select_related('asset').order_by('asset__name', 'index')
             field.empty_label = 'Não sei / não informar'
         self.ports = ports
+        # Detected links belong to the system; saving one here turns it into a manual record.
+        self.fields['evidence'].choices = [c for c in NetworkLink.EVIDENCE if c[0] != 'detected']
+        if self.instance.automatic:
+            self.initial['evidence'] = 'manual'
 
     def port_options(self):
         """Portas por equipamento, com a conexão que já ocupa cada uma."""
         used = {}
-        for link in NetworkLink.objects.exclude(pk=self.instance.pk).values_list('source_interface_id', 'target_interface_id'):
+        for link in NetworkLink.objects.exclude(pk=self.instance.pk).exclude(automatic=True).values_list('source_interface_id', 'target_interface_id'):
             used.update({pk: True for pk in link if pk})
         result = {}
         for port in self.ports.order_by('index'):
@@ -119,7 +125,7 @@ class LinkForm(forms.ModelForm):
                 self.add_error(f'{side}_interface', 'Esta porta não é do equipamento escolhido.')
         if self.errors:
             return data
-        others = NetworkLink.objects.exclude(pk=self.instance.pk)
+        others = NetworkLink.objects.exclude(pk=self.instance.pk).exclude(automatic=True)
         for side in SIDES:
             port = data.get(f'{side}_interface')
             if port and others.filter(Q(source_interface=port) | Q(target_interface=port)).exists():
@@ -169,7 +175,9 @@ def link_form(request, pk=None):
     raw = request.GET.get('device', '')
     form = LinkForm(request.POST or None, instance=link, user=request.user, initial={} if link else {'target': raw if raw.isascii() and raw.isdigit() else None})
     if request.method == 'POST' and form.is_valid():
+        form.instance.automatic = False
         saved = form.save()
+        NetworkLink.objects.filter(automatic=True, target__in=[saved.source_id, saved.target_id]).delete()
         after = snapshot(saved)
         changes = {k: {'before': before.get(k), 'after': v} for k, v in after.items() if before.get(k) != v}
         if changes:
@@ -186,6 +194,12 @@ def link_form(request, pk=None):
 def link_delete(request, pk):
     link = get_object_or_404(visible_links(access.visible_assets(request.user)), pk=pk)
     record('delete', link, snapshot(link), request.user.get_username())
+    if link.automatic:
+        # Otherwise the next reading would bring it back.
+        link.target.auto_link = False
+        link.target.save(update_fields=['auto_link'])
+        messages.success(request, f'Conexão removida. A detecção automática da porta de “{link.target.name}” foi desligada; para voltar, edite o equipamento.')
+    else:
+        messages.success(request, 'Conexão removida. Os equipamentos não foram alterados.')
     link.delete()
-    messages.success(request, 'Conexão removida. Os equipamentos não foram alterados.')
     return redirect('netcontrol-links')
